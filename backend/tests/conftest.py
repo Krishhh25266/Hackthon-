@@ -104,13 +104,13 @@ async def create_auth_user(conn: asyncpg.Connection, email: str | None = None) -
     return uid
 
 
-def build_api_client(app_url: str) -> TestClient:
+def build_api_client(app_url: str, **settings: object) -> TestClient:
     """App wired to the test database, with a local key standing in for Supabase JWKS."""
     from app.core.security import SupabaseJWTVerifier, get_jwt_verifier
     from tests.auth_helpers import AUDIENCE, ISSUER, FakeKeySource
 
     app = create_app(
-        make_settings(database_url=app_url, supabase_url="https://test-ref.supabase.co")
+        make_settings(database_url=app_url, supabase_url="https://test-ref.supabase.co", **settings)
     )
     verifier = SupabaseJWTVerifier(issuer=ISSUER, audience=AUDIENCE, key_source=FakeKeySource())
     app.dependency_overrides[get_jwt_verifier] = lambda: verifier

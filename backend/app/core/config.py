@@ -86,6 +86,16 @@ class Settings(BaseSettings):
     tavily_api_key: SecretStr | None = None
     firecrawl_api_key: SecretStr | None = None
 
+    # --- Research engine ---
+    # "live" uses Tavily/Firecrawl. "mock" returns clearly labelled fake data for
+    # local development only; it is refused in production.
+    research_provider_mode: Literal["live", "mock"] = "live"
+    research_max_runs_per_day: int = Field(default=10, ge=1, le=1000)
+    research_max_concurrency: int = Field(default=4, ge=1, le=16)
+    research_max_competitors_per_run: int = Field(default=10, ge=1, le=50)
+    research_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    research_stale_run_minutes: int = Field(default=30, ge=5, le=1440)
+
     # --- Memory ---
     hindsight_base_url: str | None = None
     hindsight_api_key: SecretStr | None = None
@@ -132,6 +142,8 @@ class Settings(BaseSettings):
                 raise ValueError("APP_DEBUG must be false in production")
             if "*" in self.cors_allowed_origins:
                 raise ValueError("CORS_ALLOWED_ORIGINS must not contain '*' in production")
+            if self.research_provider_mode == "mock":
+                raise ValueError("RESEARCH_PROVIDER_MODE=mock is not allowed in production")
         return self
 
     @field_validator("supabase_url")

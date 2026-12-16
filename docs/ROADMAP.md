@@ -5,7 +5,7 @@
 | 1 | Foundation: app factory, config, logging, errors, CORS, health, tests, Dockerfile | ✅ done |
 | 2 | Supabase: JWT auth, schema migrations, RLS policies, membership authorization, isolation tests | ✅ done (local Postgres; not yet applied to a Supabase project) |
 | 3 | Onboarding: companies, members, competitors, business metrics | ✅ done |
-| 4 | Research: provider interfaces, Tavily + Firecrawl, research runs, evidence with provenance | next |
+| 4 | Research: provider interfaces, Tavily + Firecrawl, research runs, evidence with provenance | ✅ done (fake providers in tests; no live API calls yet) |
 | 5 | Hindsight: per-company banks, retain / recall / reflect, wired into workflows | |
 | 6 | Intelligence: benchmarking, gap analysis, strategy generation, priority scoring | |
 | 7 | Execution + outcomes: lifecycle, actions, outcomes, memory feedback loop | |
@@ -23,10 +23,11 @@
       For now, members are added by the user ID of an existing account.
 - [ ] Provision the company's Hindsight bank on creation (Phase 5).
 
-## Phase 4 checklist
+## Phase 4 follow-ups
 
-- [ ] Check current Tavily and Firecrawl SDK docs; add provider interfaces and clients
-- [ ] `POST /companies/{id}/research` creates a `research_runs` row and runs in the background
-- [ ] Store evidence with full provenance; mark unavailable data as unavailable
-- [ ] Block private and internal addresses before fetching any competitor URL (SSRF)
-- [ ] Rate-limit research per company
+- [ ] Add `TAVILY_API_KEY` / `FIRECRAWL_API_KEY` and run one live research run; check result quality
+      and per-category queries against real output.
+- [ ] Apply `20261216210000_research_sources.sql` to the Supabase project.
+- [ ] Move the agent to a worker queue if runs outgrow in-process background tasks.
+- [ ] Claim verification (cross-source corroboration) is not implemented: all evidence is stored as
+      `unverified` and consumers must treat it that way.

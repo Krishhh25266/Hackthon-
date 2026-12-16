@@ -11,13 +11,29 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.health import router as health_router
 from app.api.v1.router import api_router
-from app.core.config import Settings, get_settings
+from app.core.config import Integration, Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.schemas.common import ErrorResponse
 
 logger = structlog.get_logger(__name__)
+
+
+async def _recover_interrupted_runs(app: FastAPI, settings: Settings) -> None:
+    """Background runs don't survive a restart; mark abandoned ones as failed."""
+    from app.agents.research_agent import fail_stale_runs
+    from app.db.database import Database
+
+    try:
+        app.state.database = Database.from_settings(settings)
+        count = await fail_stale_runs(
+            app.state.database, older_than_minutes=settings.research_stale_run_minutes
+        )
+        if count:
+            logger.warning("research_runs_recovered", count=count)
+    except Exception as exc:  # never block startup on this
+        logger.warning("research_run_recovery_skipped", error_type=type(exc).__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,6 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             version=settings.app_version,
             integrations={k.value: v for k, v in settings.integration_status().items()},
         )
+        if settings.integration_status()[Integration.DATABASE]:
+            await _recover_interrupted_runs(app, settings)
         yield
         database = getattr(app.state, "database", None)
         if database is not None:

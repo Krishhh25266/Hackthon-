@@ -87,3 +87,14 @@ def require_company_role(
         return await authorize_company(session, user, company_id, min_role)
 
     return dependency
+
+
+def get_research_providers(request: Request, settings: Settings = Depends(get_settings)):  # noqa: ANN201
+    """Research providers built once per app from settings (overridable in tests)."""
+    from app.agents.research_agent import build_providers
+
+    providers = getattr(request.app.state, "research_providers", None)
+    if providers is None:
+        providers = build_providers(settings)
+        request.app.state.research_providers = providers
+    return providers

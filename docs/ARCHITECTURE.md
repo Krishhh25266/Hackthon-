@@ -152,12 +152,71 @@ Conventions:
 - **Migration `20261216200000_protect_insert_columns.sql`** stops users setting
   `companies.memory_bank_id` on insert through Supabase's Data API. Only the backend assigns it.
 
+## Phase 4: research engine (implemented)
+
+**Flow.** `POST /companies/{id}/research` (analyst+) validates the request, then inserts a
+`research_runs` row (`queued`) and returns **202**. A FastAPI background task runs
+`ResearchAgent.run`, which moves the run to `running`, plans the search tasks, runs them with
+bounded concurrency, and stores each result in its own short transaction. It then sets the final
+status. Clients poll `GET /research/{run_id}` and read results from `GET /companies/{id}/evidence`.
+The agent only takes run and company IDs and opens its own (service-role) sessions, so it can move
+to a worker queue unchanged.
+
+**Providers.** `SearchProvider` and `ExtractionProvider` protocols live in `app/integrations/research/`.
+- **Tavily** (`AsyncTavilyClient.search`) handles search, with `topic="news"` and a time range for news.
+- **Firecrawl** (`AsyncFirecrawl.scrape`, markdown, main content only) handles extraction of the
+  company and competitor websites the user supplied.
+
+The SDK calls and exception classes were checked against the installed `tavily-python 0.8.5` and
+`firecrawl-py 4.62.0` source. Their docs sites are not reachable from this environment. SDK errors
+become `ResearchProviderError`, with a fixed, user-safe message and a `retryable` flag. Raw SDK
+messages are never stored.
+
+**Planning.** Categories depend on the competitor relationship (e.g. market leaders also get
+financials and delivery). Industry keywords add categories such as delivery for e-commerce. The
+user's own company gets a smaller set. Queries quote the subject's name and add the market.
+
+**Provenance.**
+- Every search hit and extracted page is stored in `source_documents`: URL, provider, retrieval
+  method, content, SHA-256, publication date, fetched_at.
+- Each evidence row links to its source document via `source_document_id` and records the query,
+  category and provider.
+- All evidence is stored as `claim_type=fact`, `verification_status=unverified`. It is source text,
+  not a verified conclusion.
+- Website content is flagged `self_reported`.
+- Confidence is a heuristic: source-type weight × (0.5 + 0.5 × provider relevance).
+
+**Unavailable data is never filled in.** A query with no results stores nothing and counts in
+`stats.searches_empty`. Provider failures are counted and listed in `stats.errors`. The run ends as:
+- `completed` when nothing failed,
+- `partially_completed` when some calls failed,
+- `failed` when all calls failed.
+
+An unexpected exception marks the run `failed` with a generic message, and details go only to the
+logs.
+
+**Mock mode** (`RESEARCH_PROVIDER_MODE=mock`, refused in production) uses fake providers. Their
+output is labelled `[MOCK DATA — not real research]`, uses `.invalid` URLs and `source_type=mock`,
+and has confidence 0. The run records `provider_mode: mock`.
+
+**Safety and limits.**
+- Only public http(s) URLs on default ports are fetched or stored. Private, loopback, link-local
+  and metadata IPs and internal hostnames are rejected (`app/research/url_safety.py`). Duplicates
+  per subject are skipped.
+- One active run per company is enforced by a partial unique index, giving 409.
+- There is a daily run cap per company (429) and a per-run competitor cap.
+- Runs stuck in `queued`/`running` longer than `RESEARCH_STALE_RUN_MINUTES` are marked failed on
+  startup and before each new run.
+- Without a configured Tavily key (or a Firecrawl key when extraction is requested) the endpoint
+  returns **503**. It never falls back to mock data.
+
+**Migration `20261216210000_research_sources.sql`** adds `source_documents` with RLS (members
+read, analysts write), `evidence.source_document_id`, and the one-active-run index.
+
 ## Decisions pending (to verify against current docs before implementing)
 
-- **Rate limiting:** per-user and per-company limits on expensive endpoints (research,
-  analysis); in-process limiter first, Redis-backed when Redis is introduced.
-- **Background work:** FastAPI background tasks with a `research_runs.status` state machine,
-  written so the task body can move to a Celery/RQ worker unchanged.
+- **Rate limiting:** research has a database-backed daily cap per company. Per-user request
+  rate limiting for other expensive endpoints (analysis) is still open.
 - **Band AI Desktop:** a development-workflow tool for coordinating coding agents, not a
   runtime dependency. No programmatic integration is planned unless its documented
   capabilities call for one.
