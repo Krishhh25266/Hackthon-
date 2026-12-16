@@ -1,1 +1,55 @@
-# Hackthon-
+# BusinessEdge AI
+
+AI-powered competitive intelligence and business growth platform.
+
+> Tell us about your business. We'll show you who is outperforming you, why they're winning,
+> where the opportunity is, and what to do next.
+
+## Repository layout
+
+```
+backend/            FastAPI service (Python 3.12+)
+  app/
+    api/            HTTP layer: health + versioned /api/v1 routers
+    core/           config, logging, middleware, errors (security in Phase 2)
+    db/             SQLAlchemy models + repositories (Phase 2)
+    schemas/        Pydantic request/response models
+    services/       business logic (kept out of route handlers)
+    agents/         research / analysis / strategy orchestration (Phases 4–6)
+    integrations/   provider clients: Supabase, OpenAI, Tavily, Firecrawl
+    memory/         Hindsight client + memory service (Phase 5)
+  tests/
+supabase/migrations SQL migrations incl. RLS policies (Phase 2)
+docs/               architecture and roadmap
+```
+
+## Local development
+
+```bash
+cd backend
+uv venv -p 3.12 .venv            # or: python3.12 -m venv .venv
+uv pip install -p .venv/bin/python -r requirements-dev.txt
+cp .env.example .env             # then fill in values; .env is git-ignored
+.venv/bin/uvicorn app.main:app --reload
+```
+
+- Liveness: `GET /health`
+- Configuration readiness (booleans only): `GET /health/ready`
+- OpenAPI docs (disabled in production): `http://localhost:8000/docs`
+
+Tests and lint:
+
+```bash
+cd backend && .venv/bin/python -m pytest && .venv/bin/ruff check . && .venv/bin/ruff format --check .
+```
+
+## Docker
+
+```bash
+cd backend && docker build -t businessedge-backend . && \
+  docker run -p 8000:8000 --env-file .env businessedge-backend
+```
+
+The image runs as a non-root user with `APP_ENV=production` and JSON logs by default.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).

@@ -1,0 +1,70 @@
+"""FastAPI application factory for the BusinessEdge AI backend."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import structlog
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.health import router as health_router
+from app.api.v1.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.exceptions import register_exception_handlers
+from app.core.logging import configure_logging
+from app.core.middleware import RequestContextMiddleware
+from app.schemas.common import ErrorResponse
+
+logger = structlog.get_logger(__name__)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level, settings.log_json)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        logger.info(
+            "startup",
+            environment=settings.app_env.value,
+            version=settings.app_version,
+            integrations={k.value: v for k, v in settings.integration_status().items()},
+        )
+        yield
+        logger.info("shutdown")
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description="Competitive intelligence and business growth API.",
+        debug=settings.app_debug,
+        lifespan=lifespan,
+        # Interactive docs are disabled in production.
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
+        openapi_url=None if settings.is_production else "/openapi.json",
+        responses={500: {"model": ErrorResponse}},
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    # Middleware order: last added runs first. CORS must wrap everything.
+    app.add_middleware(RequestContextMiddleware)
+    if settings.cors_allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_allowed_origins,
+            allow_credentials="*" not in settings.cors_allowed_origins,
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+            expose_headers=["X-Request-ID"],
+        )
+
+    register_exception_handlers(app)
+    app.include_router(health_router)
+    app.include_router(api_router, prefix=settings.api_v1_prefix)
+    return app
+
+
+app = create_app()
