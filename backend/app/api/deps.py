@@ -41,6 +41,13 @@ async def get_tenant_session(
         yield session
 
 
+# scope="function": commit/rollback happens *before* the response is sent, so a
+# client never sees 2xx for a write whose commit failed. FastAPI's default for
+# yield dependencies ("request") would run the commit after the response.
+# Always use this object (not a new Depends) so all users share one session.
+TenantSession = Depends(get_tenant_session, scope="function")
+
+
 @dataclass(frozen=True, slots=True)
 class CompanyAccess:
     company_id: uuid.UUID
@@ -48,23 +55,35 @@ class CompanyAccess:
     role: MemberRole
 
 
+async def authorize_company(
+    session: AsyncSession,
+    user: CurrentUser,
+    company_id: uuid.UUID,
+    min_role: MemberRole = MemberRole.VIEWER,
+) -> CompanyAccess:
+    """Check the user's membership in ``company_id``; the single authorization gate."""
+    role = await MembershipRepository(session).get_role(company_id, user.id)
+    if role is None:
+        raise NotFoundError("Company not found.")
+    if not role.at_least(min_role):
+        raise PermissionDeniedError(
+            f"This action requires the '{min_role.value}' role or higher.",
+            details={"required_role": min_role.value, "your_role": role.value},
+        )
+    structlog.contextvars.bind_contextvars(company_id=str(company_id))
+    return CompanyAccess(company_id=company_id, user=user, role=role)
+
+
 def require_company_role(
     min_role: MemberRole = MemberRole.VIEWER,
 ) -> Callable[..., Coroutine[Any, Any, CompanyAccess]]:
+    """Dependency for routes with ``{company_id}`` in the path."""
+
     async def dependency(
         company_id: uuid.UUID = Path(..., description="Company ID"),
         user: CurrentUser = Depends(get_current_user),
-        session: AsyncSession = Depends(get_tenant_session),
+        session: AsyncSession = TenantSession,
     ) -> CompanyAccess:
-        role = await MembershipRepository(session).get_role(company_id, user.id)
-        if role is None:
-            raise NotFoundError("Company not found.")
-        if not role.at_least(min_role):
-            raise PermissionDeniedError(
-                f"This action requires the '{min_role.value}' role or higher.",
-                details={"required_role": min_role.value, "your_role": role.value},
-            )
-        structlog.contextvars.bind_contextvars(company_id=str(company_id))
-        return CompanyAccess(company_id=company_id, user=user, role=role)
+        return await authorize_company(session, user, company_id, min_role)
 
     return dependency

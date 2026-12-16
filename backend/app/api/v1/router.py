@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import me
+from app.api.v1 import companies, competitors, me, members, metrics
 
 api_router = APIRouter()
-api_router.include_router(me.router)
+for module in (me, companies, members, competitors, metrics):
+    api_router.include_router(module.router)

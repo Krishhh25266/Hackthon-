@@ -102,3 +102,28 @@ async def create_auth_user(conn: asyncpg.Connection, email: str | None = None) -
         "insert into auth.users (id, email) values ($1, $2)", uid, email or f"{uid.hex[:8]}@t.co"
     )
     return uid
+
+
+def build_api_client(app_url: str) -> TestClient:
+    """App wired to the test database, with a local key standing in for Supabase JWKS."""
+    from app.core.security import SupabaseJWTVerifier, get_jwt_verifier
+    from tests.auth_helpers import AUDIENCE, ISSUER, FakeKeySource
+
+    app = create_app(
+        make_settings(database_url=app_url, supabase_url="https://test-ref.supabase.co")
+    )
+    verifier = SupabaseJWTVerifier(issuer=ISSUER, audience=AUDIENCE, key_source=FakeKeySource())
+    app.dependency_overrides[get_jwt_verifier] = lambda: verifier
+    return TestClient(app)
+
+
+@pytest.fixture
+def api(migrated_db: dict[str, str]) -> Iterator[TestClient]:
+    with build_api_client(migrated_db["app_url"]) as c:
+        yield c
+
+
+def as_headers(uid: uuid.UUID) -> dict[str, str]:
+    from tests.auth_helpers import auth_header, make_token
+
+    return auth_header(make_token(uid))

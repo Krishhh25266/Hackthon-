@@ -16,6 +16,7 @@ import structlog
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = structlog.get_logger(__name__)
@@ -51,6 +52,11 @@ class PermissionDeniedError(AppError):
 class ConflictError(AppError):
     status_code = status.HTTP_409_CONFLICT
     code = "conflict"
+
+
+class UnprocessableError(AppError):
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    code = "unprocessable"
 
 
 class ConfigurationError(AppError):
@@ -121,6 +127,37 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
     )
 
 
+def db_error_sqlstate(exc: DBAPIError) -> str | None:
+    return getattr(exc.orig, "sqlstate", None)
+
+
+# Postgres SQLSTATE → (status, code, safe message). Constraint names, SQL and
+# values are logged but never returned to clients.
+_DB_ERRORS: dict[str, tuple[int, str, str]] = {
+    "23505": (409, "conflict", "A record with these values already exists."),
+    "23503": (409, "conflict", "A referenced record does not exist."),
+    "23514": (422, "constraint_violation", "The request violates a data constraint."),
+    "23502": (422, "constraint_violation", "A required value is missing."),
+    "22001": (422, "constraint_violation", "A value is too long."),
+    "42501": (403, "permission_denied", "You do not have permission to perform this action."),
+}
+
+
+async def _db_error_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+    sqlstate = db_error_sqlstate(exc)
+    mapped = _DB_ERRORS.get(sqlstate or "")
+    if mapped is None:
+        logger.exception("database_error", sqlstate=sqlstate, path=request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content=error_body(request, "internal_error", "An unexpected error occurred."),
+        )
+    status_code, code, message = mapped
+    constraint = getattr(exc.orig.__cause__, "constraint_name", None) if exc.orig else None
+    logger.info("database_constraint", sqlstate=sqlstate, constraint=constraint)
+    return JSONResponse(status_code=status_code, content=error_body(request, code, message))
+
+
 async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.exception("unhandled_exception", path=request.url.path)
     return JSONResponse(
@@ -133,4 +170,5 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _app_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _validation_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(DBAPIError, _db_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, _unhandled_error_handler)

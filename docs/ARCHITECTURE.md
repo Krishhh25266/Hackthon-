@@ -112,6 +112,46 @@ role, as production does.
   `permission denied to set role`; they never fall back to bypassing RLS.
 - Run the Security and Performance Advisors after applying the migration.
 
+## Phase 3: onboarding API (implemented)
+
+| Endpoint | Minimum role |
+|---|---|
+| `POST /api/v1/companies` (with optional `competitors`) | any signed-in user (becomes owner) |
+| `GET /api/v1/companies` | own memberships only |
+| `GET /api/v1/companies/{id}` | viewer |
+| `PATCH /api/v1/companies/{id}` | admin |
+| `DELETE /api/v1/companies/{id}` | owner |
+| `GET /api/v1/companies/{id}/members` | viewer |
+| `POST /api/v1/companies/{id}/members` | admin (owner to add an owner) |
+| `PATCH /api/v1/companies/{id}/members/{user_id}` | admin (owner when an owner is involved) |
+| `DELETE /api/v1/companies/{id}/members/{user_id}` | admin, or any member removing themselves |
+| `POST/GET /api/v1/companies/{id}/competitors` | analyst / viewer |
+| `GET/PATCH/DELETE /api/v1/competitors/{id}` | viewer / analyst / admin |
+| `POST/GET /api/v1/companies/{id}/metrics` | analyst / viewer |
+| `DELETE /api/v1/companies/{id}/metrics/{metric_id}` | admin |
+
+Conventions:
+
+- **Layers.** Routes authorize and delegate; services hold the rules (`app/services/`);
+  repositories hold queries, always filtered by `company_id` in addition to RLS.
+- **Routes without a company in the path** (`/competitors/{id}`) look up the owning company
+  from the record, then run the same `authorize_company` check. An inaccessible record and a
+  missing one both return the same 404.
+- **Transactions.** One transaction per request, committed **before** the response is sent
+  (`Depends(get_tenant_session, scope="function")`). FastAPI's default for `yield`
+  dependencies commits after sending, which could report success for a failed write. A test
+  checks the ordering.
+- **Onboarding is atomic.** The company, its owner membership and its competitors are
+  created in one transaction.
+- **Input.** Request bodies reject unknown fields (`created_by`, `memory_bank_id`, `id`…).
+  In a PATCH, an omitted field is left unchanged, and an explicit `null` on a required field
+  is rejected. Websites must be http(s) URLs.
+- **Database errors** map to safe responses: duplicate → 409, missing reference → 409,
+  violated check → 422, privilege → 403. Constraint names and SQL are logged, never returned.
+- **Pagination.** `limit` (1–100, default 50) and `offset`; responses carry `total`.
+- **Migration `20261216200000_protect_insert_columns.sql`** stops users setting
+  `companies.memory_bank_id` on insert through Supabase's Data API. Only the backend assigns it.
+
 ## Decisions pending (to verify against current docs before implementing)
 
 - **Rate limiting:** per-user and per-company limits on expensive endpoints (research,

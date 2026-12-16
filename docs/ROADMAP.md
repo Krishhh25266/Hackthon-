@@ -4,8 +4,8 @@
 |---|---|---|
 | 1 | Foundation: app factory, config, logging, errors, CORS, health, tests, Dockerfile | ✅ done |
 | 2 | Supabase: JWT auth, schema migrations, RLS policies, membership authorization, isolation tests | ✅ done (local Postgres; not yet applied to a Supabase project) |
-| 3 | Onboarding: companies, members, competitors CRUD | next |
-| 4 | Research: provider interfaces, Tavily + Firecrawl, research runs, evidence with provenance | |
+| 3 | Onboarding: companies, members, competitors, business metrics | ✅ done |
+| 4 | Research: provider interfaces, Tavily + Firecrawl, research runs, evidence with provenance | next |
 | 5 | Hindsight: per-company banks, retain / recall / reflect, wired into workflows | |
 | 6 | Intelligence: benchmarking, gap analysis, strategy generation, priority scoring | |
 | 7 | Execution + outcomes: lifecycle, actions, outcomes, memory feedback loop | |
@@ -17,10 +17,16 @@
 - [ ] Run the Security and Performance Advisors
 - [ ] Smoke test `GET /api/v1/me` with a real user access token
 
-## Phase 3 checklist
+## Phase 3 follow-ups
 
-- [ ] Company CRUD (`POST/GET/PATCH/DELETE /api/v1/companies…`) via services and repositories
-- [ ] Competitor CRUD with relationship types
-- [ ] Member management (owner/admin), business metrics
-- [ ] Inserts that use RETURNING rely on the `company_is_unclaimed` select clause; keep it tested
-- [ ] Pagination helpers, and request/response schemas for every endpoint
+- [ ] Email invitations for new members (needs Supabase's admin API and `SUPABASE_SECRET_KEY`).
+      For now, members are added by the user ID of an existing account.
+- [ ] Provision the company's Hindsight bank on creation (Phase 5).
+
+## Phase 4 checklist
+
+- [ ] Check current Tavily and Firecrawl SDK docs; add provider interfaces and clients
+- [ ] `POST /companies/{id}/research` creates a `research_runs` row and runs in the background
+- [ ] Store evidence with full provenance; mark unavailable data as unavailable
+- [ ] Block private and internal addresses before fetching any competitor URL (SSRF)
+- [ ] Rate-limit research per company

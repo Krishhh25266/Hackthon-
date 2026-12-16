@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_tenant_session
+from app.api.deps import TenantSession
 from app.core.security import CurrentUser, get_current_user
 from app.db.repositories.membership_repository import MembershipRepository
 from app.schemas.auth import MembershipOut, MeResponse
@@ -20,7 +20,7 @@ router = APIRouter(tags=["auth"])
 )
 async def get_me(
     user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_tenant_session),
+    session: AsyncSession = TenantSession,
 ) -> MeResponse:
     memberships = await MembershipRepository(session).list_for_user(user.id)
     return MeResponse(

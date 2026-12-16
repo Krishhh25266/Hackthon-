@@ -353,3 +353,22 @@ async def test_removed_creator_loses_access(
     )
     assert await q(db, tenants["owner_b"], "select * from companies") == []
     assert len(await q(db, second, "select * from companies")) == 1
+
+
+async def test_memory_bank_id_cannot_be_set_on_insert(db: Database, tenants: dict) -> None:
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await q(
+            db,
+            tenants["outsider"],
+            "insert into companies (name, industry, memory_bank_id) values ('x', 'y', 'bank')",
+        )
+
+
+async def test_service_role_can_assign_memory_bank(db: Database, tenants: dict) -> None:
+    async with db.service_session() as s:
+        await s.execute(
+            text("update companies set memory_bank_id = :m where id = :a"),
+            {"m": f"company-{tenants['a']}", "a": tenants["a"]},
+        )
+    rows = await q(db, tenants["viewer"], "select memory_bank_id from companies")
+    assert rows == [(f"company-{tenants['a']}",)]
