@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -52,11 +52,31 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    # --- Supabase / database ---
+    # --- Supabase Auth ---
+    # Project URL, e.g. https://<ref>.supabase.co. User access tokens are verified
+    # against {supabase_url}/auth/v1/.well-known/jwks.json (ES256 / RS256).
     supabase_url: str | None = None
-    supabase_anon_key: SecretStr | None = None
-    supabase_service_role_key: SecretStr | None = None
+    # Legacy projects that still sign user tokens with the shared HS256 secret.
+    # Leave empty for projects using asymmetric JWT signing keys.
+    supabase_jwt_secret: SecretStr | None = None
+    # Backend-only admin key (sb_secret_… or legacy service_role). Not needed for
+    # request handling; reserved for admin operations such as member invites.
+    supabase_secret_key: SecretStr | None = None
+    auth_jwt_audience: str = "authenticated"
+    auth_jwt_leeway_seconds: int = Field(default=30, ge=0, le=300)
+    auth_jwks_cache_seconds: int = Field(default=600, ge=30, le=86400)
+    # Supabase anonymous sign-ins carry the `authenticated` role; reject by default.
+    auth_allow_anonymous_users: bool = False
+
+    # --- Database ---
+    # postgresql+asyncpg://… (Supabase > Connect). See docs/ARCHITECTURE.md.
     database_url: SecretStr | None = None
+    # "transaction" for Supavisor's transaction pooler (port 6543): disables
+    # asyncpg prepared-statement caching, which that mode does not support.
+    database_pooler_mode: Literal["session", "transaction"] = "session"
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=5, ge=0, le=50)
+    database_statement_timeout_ms: int = Field(default=15000, ge=100)
 
     # --- AI ---
     openai_api_key: SecretStr | None = None
@@ -89,8 +109,8 @@ class Settings(BaseSettings):
         "supabase_url",
         "openai_model",
         "hindsight_base_url",
-        "supabase_anon_key",
-        "supabase_service_role_key",
+        "supabase_jwt_secret",
+        "supabase_secret_key",
         "database_url",
         "openai_api_key",
         "tavily_api_key",
@@ -114,6 +134,19 @@ class Settings(BaseSettings):
                 raise ValueError("CORS_ALLOWED_ORIGINS must not contain '*' in production")
         return self
 
+    @field_validator("supabase_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str | None) -> str | None:
+        return value.rstrip("/") if value else value
+
+    @property
+    def supabase_auth_issuer(self) -> str | None:
+        return f"{self.supabase_url}/auth/v1" if self.supabase_url else None
+
+    @property
+    def supabase_jwks_url(self) -> str | None:
+        return f"{self.supabase_url}/auth/v1/.well-known/jwks.json" if self.supabase_url else None
+
     @property
     def is_production(self) -> bool:
         return self.app_env is Environment.PRODUCTION
@@ -121,9 +154,7 @@ class Settings(BaseSettings):
     def integration_status(self) -> dict[str, bool]:
         """Which integrations have the configuration they need (no values exposed)."""
         return {
-            Integration.SUPABASE: bool(
-                self.supabase_url and self.supabase_anon_key and self.supabase_service_role_key
-            ),
+            Integration.SUPABASE: self.supabase_url is not None,
             Integration.DATABASE: self.database_url is not None,
             Integration.OPENAI: bool(self.openai_api_key and self.openai_model),
             Integration.TAVILY: self.tavily_api_key is not None,

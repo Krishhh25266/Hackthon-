@@ -25,3 +25,80 @@ def settings_factory() -> Callable[..., Settings]:
 def client() -> Iterator[TestClient]:
     with TestClient(create_app(make_settings())) as c:
         yield c
+
+
+# --- Database fixtures (integration tests) ---------------------------------------
+#
+# Set TEST_DATABASE_ADMIN_URL to a superuser DSN on a disposable Postgres 15+
+# server, e.g. postgresql://postgres@localhost:54329/postgres
+# (scripts/local_test_db.sh starts one). Tests marked `db` are skipped otherwise.
+
+import os  # noqa: E402
+import uuid  # noqa: E402
+from collections.abc import AsyncIterator  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import asyncpg  # noqa: E402
+import pytest_asyncio  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+STUB_SQL = Path(__file__).parent / "sql" / "supabase_stub.sql"
+MIGRATIONS = sorted((ROOT / "supabase" / "migrations").glob("*.sql"))
+ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if ADMIN_URL:
+        return
+    skip = pytest.mark.skip(reason="TEST_DATABASE_ADMIN_URL not set")
+    for item in items:
+        if "db" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def test_db_name() -> str:
+    return f"be_test_{uuid.uuid4().hex[:8]}"
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def migrated_db(test_db_name: str) -> AsyncIterator[dict[str, str]]:
+    """Fresh database with the Supabase stub + all migrations applied."""
+    assert ADMIN_URL
+    admin = await asyncpg.connect(ADMIN_URL)
+    await admin.execute(f'create database "{test_db_name}"')
+    await admin.close()
+
+    base, _, _ = ADMIN_URL.rpartition("/")
+    superuser_url = f"{base}/{test_db_name}"
+    conn = await asyncpg.connect(superuser_url)
+    try:
+        await conn.execute(STUB_SQL.read_text())
+        for migration in MIGRATIONS:
+            await conn.execute(migration.read_text())
+    finally:
+        await conn.close()
+
+    # The app connects as a non-superuser login role, as in production.
+    host_part = base.split("://", 1)[1].split("@")[-1]
+    app_url = f"postgresql+asyncpg://app_backend@{host_part}/{test_db_name}"
+    yield {"superuser_url": superuser_url, "app_url": app_url}
+
+    admin = await asyncpg.connect(ADMIN_URL)
+    await admin.execute(f'drop database if exists "{test_db_name}" with (force)')
+    await admin.close()
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def superuser(migrated_db: dict[str, str]) -> AsyncIterator[asyncpg.Connection]:
+    conn = await asyncpg.connect(migrated_db["superuser_url"])
+    yield conn
+    await conn.close()
+
+
+async def create_auth_user(conn: asyncpg.Connection, email: str | None = None) -> uuid.UUID:
+    uid = uuid.uuid4()
+    await conn.execute(
+        "insert into auth.users (id, email) values ($1, $2)", uid, email or f"{uid.hex[:8]}@t.co"
+    )
+    return uid

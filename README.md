@@ -35,6 +35,7 @@ cp .env.example .env             # then fill in values; .env is git-ignored
 
 - Liveness: `GET /health`
 - Configuration readiness (booleans only): `GET /health/ready`
+- Current user and memberships: `GET /api/v1/me` (Supabase access token required)
 - OpenAPI docs (disabled in production): `http://localhost:8000/docs`
 
 Tests and lint:
@@ -42,6 +43,17 @@ Tests and lint:
 ```bash
 cd backend && .venv/bin/python -m pytest && .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
+
+Database integration tests (RLS, tenant isolation, auth end to end) need a disposable
+Postgres 15+ and are skipped without one:
+
+```bash
+cd backend && scripts/local_test_db.sh start
+TEST_DATABASE_ADMIN_URL=postgresql://postgres@localhost:54329/postgres .venv/bin/python -m pytest
+```
+
+Apply the schema to Supabase with the Supabase CLI (`supabase db push`) or by running
+`supabase/migrations/*.sql` in the SQL editor, in filename order.
 
 ## Docker
 

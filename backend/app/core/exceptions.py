@@ -24,6 +24,7 @@ logger = structlog.get_logger(__name__)
 class AppError(Exception):
     status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
     code: str = "internal_error"
+    headers: dict[str, str] | None = None
 
     def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
         super().__init__(message)
@@ -39,6 +40,7 @@ class NotFoundError(AppError):
 class AuthenticationError(AppError):
     status_code = status.HTTP_401_UNAUTHORIZED
     code = "unauthenticated"
+    headers = {"WWW-Authenticate": "Bearer"}
 
 
 class PermissionDeniedError(AppError):
@@ -88,6 +90,7 @@ async def _app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(request, exc.code, exc.message, exc.details),
+        headers=exc.headers,
     )
 
 

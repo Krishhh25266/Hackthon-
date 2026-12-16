@@ -6,8 +6,10 @@ requires-python = ">=3.12"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
+asyncio_default_fixture_loop_scope = "session"
 addopts = "-ra"
+markers = ["db: needs a disposable Postgres (TEST_DATABASE_ADMIN_URL)"]
+asyncio_default_test_loop_scope = "session"
 
 [tool.ruff]
 line-length = 100

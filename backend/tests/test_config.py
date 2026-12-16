@@ -18,7 +18,7 @@ def test_blank_secrets_are_unconfigured() -> None:
 
 
 def test_secrets_are_masked_in_repr() -> None:
-    s = make_settings(supabase_service_role_key="super-secret")
+    s = make_settings(supabase_secret_key="super-secret")
     assert "super-secret" not in repr(s)
     assert "super-secret" not in str(s.model_dump())
 

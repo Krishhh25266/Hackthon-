@@ -25,7 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info(
             "startup",
             environment=settings.app_env.value,
@@ -33,6 +33,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             integrations={k.value: v for k, v in settings.integration_status().items()},
         )
         yield
+        database = getattr(app.state, "database", None)
+        if database is not None:
+            await database.dispose()
         logger.info("shutdown")
 
     app = FastAPI(

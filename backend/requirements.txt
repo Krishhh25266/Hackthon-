@@ -7,3 +7,7 @@ pydantic==2.14.4
 pydantic-settings==2.16.4
 structlog==26.1.0
 httpx==0.29.0
+# Phase 2 — database + auth
+sqlalchemy[asyncio]==2.1.10
+asyncpg==0.32.0
+pyjwt[crypto]==2.15.1
