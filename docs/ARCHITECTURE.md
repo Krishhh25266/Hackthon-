@@ -94,6 +94,9 @@ observability and to show what memory contributed). Notable choices:
 - RLS helpers live in the unexposed `private` schema (`security definer`,
   `search_path = ''`), following Supabase's RLS performance guidance.
 - Requires Postgres 15+ (`on delete set null (column)`). Supabase projects qualify.
+- Grants are explicit. Since Supabase's 2026 change, new tables are not exposed to the Data
+  API automatically; the explicit `authenticated` grants (with RLS) opt these tables in for
+  a future frontend, and `anon` gets nothing.
 
 ### Testing
 

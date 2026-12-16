@@ -16,7 +16,7 @@
 -- even through a backend bug.
 -- =============================================================================
 
-create extension if not exists pgcrypto with schema extensions;
+-- gen_random_uuid() is built into Postgres 13+; no extension needed.
 
 -- Private schema: never exposed through the Data API. Holds RLS helpers and
 -- trigger functions.
