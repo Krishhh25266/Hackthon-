@@ -146,13 +146,21 @@ class EvidenceRecord:
     subject_name: str
 
 
+def user_tag(user_id: uuid.UUID) -> str:
+    """Who added or requested a memory. Attribution only: access is decided by company
+    membership, never by this tag."""
+    return f"user:{user_id}"
+
+
 def research_items(
     company_id: uuid.UUID,
     run_id: uuid.UUID,
     evidence: Sequence[EvidenceRecord],
     stats: dict[str, Any],
+    requested_by: uuid.UUID | None = None,
 ) -> list[MemoryItem]:
     doc = f"research-run-{run_id}"
+    author = [user_tag(requested_by)] if requested_by else []
     items: list[MemoryItem] = []
     for e in evidence:
         subject = f"competitor:{e.competitor_id}" if e.competitor_id else "subject:own_company"
@@ -160,7 +168,9 @@ def research_items(
         published = (
             datetime.combine(e.publication_date, time(), tzinfo=UTC) if e.publication_date else None
         )
-        base = _base(company_id, KIND_RESEARCH_EVIDENCE, [subject, f"category:{e.category}"])
+        base = _base(
+            company_id, KIND_RESEARCH_EVIDENCE, [subject, f"category:{e.category}", *author]
+        )
         base["metadata"].update(
             {
                 "evidence_id": str(e.id),
@@ -196,8 +206,10 @@ def research_items(
         f"{stats.get('extractions_failed', 0)} website extractions failed; "
         f"{stats.get('searches_empty', 0)} searches found nothing."
     )
-    base = _base(company_id, KIND_RESEARCH_RUN)
+    base = _base(company_id, KIND_RESEARCH_RUN, author)
     base["metadata"]["research_run_id"] = str(run_id)
+    if requested_by:
+        base["metadata"]["requested_by"] = str(requested_by)
     items.append(
         MemoryItem(
             content=summary,
@@ -213,7 +225,9 @@ def research_items(
 def note_item(
     company_id: uuid.UUID, user_id: uuid.UUID, text: str, topic: str | None
 ) -> MemoryItem:
-    base = _base(company_id, KIND_USER_NOTE, [f"topic:{topic}"] if topic else [])
+    base = _base(
+        company_id, KIND_USER_NOTE, [user_tag(user_id), *([f"topic:{topic}"] if topic else [])]
+    )
     base["metadata"].update({"author_id": str(user_id), **({"topic": topic} if topic else {})})
     return MemoryItem(
         content=_clip(text, 4_000),

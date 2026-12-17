@@ -14,6 +14,7 @@ Every operation is audited in ``memory_events`` (outcome, latency, counts; no co
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -168,6 +169,35 @@ class CompanyMemory:
             },
         )
         return receipt
+
+    async def confirm(self, receipt: RetainReceipt, *, timeout_seconds: float) -> str:
+        """Wait for an asynchronous retain to finish. Returns "stored" (every operation
+        completed), "failed" (one failed), "pending" (still running at the deadline) or
+        "unknown" (status could not be read). Checking status is free on Hindsight Cloud."""
+        if not receipt.operation_ids:
+            return "stored" if not receipt.processed_async else "unknown"
+        if timeout_seconds <= 0:
+            return "pending"
+        deadline = time.monotonic() + timeout_seconds
+        remaining = set(receipt.operation_ids)
+        delay = 1.0
+        while remaining:
+            for op in sorted(remaining):
+                try:
+                    status = await self._provider.operation_status(self.bank_id, op)
+                except MemoryProviderError:
+                    return "unknown"
+                if status == "failed":
+                    return "failed"
+                if status == "completed":
+                    remaining.discard(op)
+            if not remaining:
+                return "stored"
+            if time.monotonic() + delay > deadline:
+                return "pending"
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, 5.0)
+        return "stored"
 
     async def recall(
         self,

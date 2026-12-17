@@ -12,7 +12,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.exceptions import ConfigurationError
@@ -113,7 +113,12 @@ class Settings(BaseSettings):
     analysis_stale_run_minutes: int = Field(default=45, ge=5, le=1440)
 
     # --- Memory ---
-    hindsight_base_url: str | None = None
+    # Hindsight API endpoint (Cloud: https://api.hindsight.ai). Read from HINDSIGHT_API_URL,
+    # or HINDSIGHT_BASE_URL (the SDK docs' name), in that order of preference.
+    hindsight_base_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("hindsight_api_url", "hindsight_base_url"),
+    )
     hindsight_api_key: SecretStr | None = None
     # Prefix of every bank ID (e.g. "be-prod", "be-dev") so environments sharing one
     # Hindsight server never share banks.
@@ -122,6 +127,9 @@ class Settings(BaseSettings):
     )
     hindsight_timeout_seconds: int = Field(default=60, ge=5, le=600)
     memory_research_max_items: int = Field(default=40, ge=0, le=200)
+    # Background jobs wait up to this long for Hindsight to finish storing (retain is
+    # asynchronous), so a run can report memory as stored rather than only queued. 0 = no wait.
+    memory_confirm_seconds: int = Field(default=60, ge=0, le=600)
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
@@ -169,7 +177,7 @@ class Settings(BaseSettings):
             if self.research_provider_mode == "mock":
                 raise ValueError("RESEARCH_PROVIDER_MODE=mock is not allowed in production")
             if self.hindsight_base_url is None:
-                raise ValueError("HINDSIGHT_BASE_URL is required in production (memory is core)")
+                raise ValueError("HINDSIGHT_API_URL is required in production (memory is core)")
             if self.supabase_url is None:
                 raise ValueError("SUPABASE_URL is required in production (authentication)")
             if self.database_url is None:

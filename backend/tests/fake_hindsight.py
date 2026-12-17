@@ -27,6 +27,8 @@ class FakeHindsight:
     requests: list[dict[str, Any]] = field(default_factory=list)
     fail: dict[str, int] = field(default_factory=dict)  # action -> HTTP status, one shot
     planted: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # bank -> hits
+    # Status reported for async retain operations ("completed" unless told otherwise).
+    operation_status: str = "completed"
     _ids: Any = field(default_factory=lambda: itertools.count(1))
 
     def reset(self) -> None:
@@ -35,6 +37,7 @@ class FakeHindsight:
         self.requests.clear()
         self.fail.clear()
         self.planted.clear()
+        self.operation_status = "completed"
 
     def calls(self, action: str) -> list[dict[str, Any]]:
         return [r for r in self.requests if r["action"] == action]
@@ -159,6 +162,32 @@ class FakeHindsight:
         return web.json_response({"text": text, "based_on": {"memories": hits}})
 
 
+async def _health(request: web.Request) -> web.Response:
+    return web.json_response({"status": "healthy", "database": "connected"})
+
+
+async def _list_banks(fake: FakeHindsight, request: web.Request) -> web.Response:
+    await fake._record(request, "list_banks")
+    if r := fake._failure("list_banks"):
+        return r
+    q = request.query.get("q", "")
+    banks = [{"bank_id": b, "name": b} for b in fake.banks if q in b]
+    return web.json_response({"banks": banks, "total": len(banks), "limit": 100, "offset": 0})
+
+
+async def _operation(fake: FakeHindsight, request: web.Request) -> web.Response:
+    await fake._record(request, "operation_status")
+    if r := fake._failure("operation_status"):
+        return r
+    return web.json_response(
+        {
+            "operation_id": request.match_info["operation_id"],
+            "status": fake.operation_status,
+            "operation_type": "retain",
+        }
+    )
+
+
 def start_fake_hindsight() -> tuple[FakeHindsight, callable]:
     """Run the fake in its own thread and event loop (the app under test runs in
     another loop). Returns the fake and a stop function."""
@@ -169,6 +198,16 @@ def start_fake_hindsight() -> tuple[FakeHindsight, callable]:
     app.router.add_post(BANK + "/memories", fake.retain)
     app.router.add_post(BANK + "/memories/recall", fake.recall)
     app.router.add_post(BANK + "/reflect", fake.reflect)
+    app.router.add_get("/health", _health)
+
+    async def list_banks(request: web.Request) -> web.Response:
+        return await _list_banks(fake, request)
+
+    async def operation(request: web.Request) -> web.Response:
+        return await _operation(fake, request)
+
+    app.router.add_get("/v1/default/banks", list_banks)
+    app.router.add_get(BANK + "/operations/{operation_id}", operation)
 
     loop = asyncio.new_event_loop()
     ready = threading.Event()

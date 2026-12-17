@@ -8,7 +8,7 @@ from tests.conftest import make_settings
 PRODUCTION = {
     "app_env": "production",
     "cors_allowed_origins": "https://app.example.com",
-    "hindsight_base_url": "https://memory.example.com",
+    "hindsight_base_url": "http://127.0.0.1:1",  # closed port: nothing is contacted
     "supabase_url": "https://ref.supabase.co",
     "database_url": "postgresql+asyncpg://u:p@127.0.0.1:1/db",
     "database_ssl_mode": "require",
