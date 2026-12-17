@@ -8,6 +8,11 @@ Labels keep the difference between kinds of knowledge visible after recall:
   * recommendation_decision / action_update / outcome — what the team decided, did and
     measured (user-provided; outcomes keep their attribution level)
 Nothing here adds facts that are not in the source rows.
+
+Every item in one retain batch has its own document_id: Hindsight processes asynchronous
+batch items in parallel and rejects (HTTP 400) a batch with duplicate document_ids. Items of
+one research run or analysis share a document_id prefix, and their run/analysis ID is kept
+in metadata.
 """
 
 from __future__ import annotations
@@ -194,7 +199,7 @@ def research_items(
                 context="Excerpt from a public web source. A claim by that source, "
                 "not a verified fact.",
                 timestamp=published or e.collected_at,
-                document_id=doc,
+                document_id=f"{doc}-evidence-{e.id}",
                 **base,
             )
         )
@@ -215,7 +220,7 @@ def research_items(
             content=summary,
             context="System record of a research run.",
             timestamp=datetime.now(UTC),
-            document_id=doc,
+            document_id=f"{doc}-summary",
             **base,
         )
     )
@@ -255,7 +260,7 @@ def analysis_items(
             content=_clip(f"AI gap analysis {analysis_id}: {summary} Gaps: {gap_text or 'none'}."),
             context="AI interpretation of research evidence; not a verified fact.",
             timestamp=now,
-            document_id=doc,
+            document_id=f"{doc}-summary",
             **base,
         )
     ]
@@ -280,7 +285,7 @@ def analysis_items(
                 ),
                 context="AI-generated recommendation; a proposal, not an outcome.",
                 timestamp=now,
-                document_id=doc,
+                document_id=f"{doc}-recommendation-{r['id']}",
                 **base,
             )
         )

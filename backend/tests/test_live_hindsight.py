@@ -138,7 +138,10 @@ async def test_memory_persists_across_sessions_and_is_isolated(migrated_db, supe
             assert hits.status_code == 200, hits.text
             found = [h for h in hits.json()["results"] if mentions_fact(h["text"])]
             assert found, hits.json()
-            assert {h["provenance"] for h in found} == {"unverified_research"}
+            # Raw evidence, plus facts Hindsight consolidated from it (labelled as synthesis).
+            provenance = {h["provenance"] for h in found}
+            assert "unverified_research" in provenance, found
+            assert provenance <= {"unverified_research", "memory_synthesis"}, found
 
             # --- Isolation: user B (own company) cannot reach company A's memory. -------
             company_b = s2.post(

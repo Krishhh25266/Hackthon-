@@ -368,7 +368,6 @@ class ResearchAgent:
                     category=KIND_RESEARCH_EVIDENCE,
                     entity_type="research_run",
                     entity_id=run_id,
-                    document_id=f"research-run-{run_id}",
                 )
         except MemoryProviderError as exc:
             return {"status": "failed", "message": exc.message}

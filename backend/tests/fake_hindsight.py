@@ -97,6 +97,15 @@ class FakeHindsight:
         if bank not in self.banks:
             return web.json_response({"detail": "bank not found"}, status=404)
         items = e["body"]["items"]
+        # Hindsight Cloud rule (verified live): async batch items are processed in parallel,
+        # so each must have a unique document_id, else HTTP 400.
+        if e["body"].get("async"):
+            ids = [i.get("document_id") or e["body"].get("document_id") for i in items]
+            dupes = sorted({d for d in ids if d and ids.count(d) > 1})
+            if dupes:
+                return web.json_response(
+                    {"detail": f"Batch contains duplicate document_ids: {dupes}."}, status=400
+                )
         for item in items:
             assert isinstance(item["content"], str)
             self.memories[bank].append({**item, "id": f"mem-{next(self._ids)}"})

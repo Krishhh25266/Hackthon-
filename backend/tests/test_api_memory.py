@@ -292,7 +292,9 @@ async def test_research_run_is_retained(make_client, users, fake_hindsight, supe
         assert m["content"].startswith("Unverified web research excerpt about ")
         assert m["metadata"]["verification"] == "unverified"
         assert m["metadata"]["research_run_id"] == run["id"]
-        assert m["document_id"] == f"research-run-{run['id']}"
+        assert (
+            m["document_id"] == f"research-run-{run['id']}-evidence-{m['metadata']['evidence_id']}"
+        )
     assert any("kind:research_run_summary" in m["tags"] for m in stored)
     assert any("kind:company_profile" in m["tags"] for m in stored)  # refreshed per run
 
