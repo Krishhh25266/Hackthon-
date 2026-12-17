@@ -127,3 +127,18 @@ def as_headers(uid: uuid.UUID) -> dict[str, str]:
     from tests.auth_helpers import auth_header, make_token
 
     return auth_header(make_token(uid))
+
+
+@pytest.fixture(scope="session")
+def _hindsight_server():  # noqa: ANN202
+    from tests.fake_hindsight import start_fake_hindsight
+
+    fake, stop = start_fake_hindsight()
+    yield fake
+    stop()
+
+
+@pytest.fixture
+def fake_hindsight(_hindsight_server):  # noqa: ANN001, ANN201
+    _hindsight_server.reset()
+    return _hindsight_server

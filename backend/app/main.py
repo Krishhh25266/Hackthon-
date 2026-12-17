@@ -51,6 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.integration_status()[Integration.DATABASE]:
             await _recover_interrupted_runs(app, settings)
         yield
+        memory = getattr(app.state, "memory_provider", None)
+        if memory is not None:
+            await memory.close()
         database = getattr(app.state, "database", None)
         if database is not None:
             await database.dispose()

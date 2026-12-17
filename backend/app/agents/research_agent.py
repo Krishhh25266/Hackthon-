@@ -32,11 +32,13 @@ from app.db.models import (
     Company,
     Competitor,
     Evidence,
+    MemoryOperation,
     ResearchRun,
     RunStatus,
     SourceDocument,
     VerificationStatus,
 )
+from app.integrations.memory.types import MemoryProvider, MemoryProviderError
 from app.integrations.mock_research import MockExtractionProvider, MockSearchProvider
 from app.integrations.research.types import (
     ExtractedPage,
@@ -44,6 +46,14 @@ from app.integrations.research.types import (
     ResearchProviderError,
     SearchHit,
     SearchProvider,
+)
+from app.memory.gateway import CompanyMemory, record_event
+from app.memory.records import (
+    KIND_COMPANY_PROFILE,
+    KIND_RESEARCH_EVIDENCE,
+    EvidenceRecord,
+    company_profile_items,
+    research_items,
 )
 from app.research.plan import ResearchCategory, ResearchSubject, SearchTask, plan_search_tasks
 from app.research.scoring import classify_source, confidence
@@ -111,6 +121,8 @@ class RunStats:
     evidence_by_category: dict[str, int] = field(default_factory=dict)
     errors: list[dict[str, Any]] = field(default_factory=list)
     mock_data: bool = False
+    # Outcome of saving this run to the company's memory (Phase 5).
+    memory: dict[str, Any] | None = None
 
     def record_error(self, kind: str, subject: str, detail: str, provider: str | None) -> None:
         if len(self.errors) < MAX_RECORDED_ERRORS:
@@ -176,10 +188,17 @@ class _Outcome:
 
 
 class ResearchAgent:
-    def __init__(self, db: Database, providers: ResearchProviders, settings: Settings) -> None:
+    def __init__(
+        self,
+        db: Database,
+        providers: ResearchProviders,
+        settings: Settings,
+        memory: MemoryProvider | None = None,
+    ) -> None:
         self._db = db
         self._providers = providers
         self._settings = settings
+        self._memory = memory
 
     async def run(self, run_id: uuid.UUID, company_id: uuid.UUID) -> None:
         log = logger.bind(research_run_id=str(run_id), company_id=str(company_id))
@@ -251,6 +270,7 @@ class ResearchAgent:
         message = None
         if status is RunStatus.FAILED:
             message = "All research requests failed. See stats.errors for details."
+        stats.memory = await self._remember(run_id, company, competitors, stats, log)
         await self._finish(run_id, company_id, status, stats, message)
         log.info(
             "research_run_finished",
@@ -284,6 +304,100 @@ class ResearchAgent:
                 )
             )
         return subjects
+
+    # --- Memory ---------------------------------------------------------------------------
+
+    async def _remember(
+        self,
+        run_id: uuid.UUID,
+        company: Company,
+        competitors: Any,
+        stats: RunStats,
+        log: Any,
+    ) -> dict[str, Any]:
+        """Save the run's best evidence to the company's memory. Memory problems are
+        reported in the run's stats; they never change the research outcome."""
+        if self._memory is None:
+            return {"status": "skipped", "reason": "memory_not_configured"}
+        reason = None
+        if stats.mock_data:
+            reason = "mock_data"  # mock output must never enter a company's memory
+        elif stats.evidence_saved == 0 or self._settings.memory_research_max_items == 0:
+            reason = "no_evidence"
+        if reason:
+            await record_event(
+                self._db,
+                company.id,
+                MemoryOperation.RETAIN,
+                "skipped",
+                category=KIND_RESEARCH_EVIDENCE,
+                entity_type="research_run",
+                entity_id=run_id,
+                metadata={"reason": reason},
+            )
+            return {"status": "skipped", "reason": reason}
+        try:
+            async with asyncio.timeout(self._settings.hindsight_timeout_seconds * 3):
+                memory = await CompanyMemory.open(
+                    self._db, self._memory, self._settings, company.id
+                )
+                await memory.retain(
+                    company_profile_items(company, competitors), category=KIND_COMPANY_PROFILE
+                )
+                evidence = await self._top_evidence(run_id, company, competitors)
+                receipt = await memory.retain(
+                    research_items(company.id, run_id, evidence, stats.as_dict()),
+                    category=KIND_RESEARCH_EVIDENCE,
+                    entity_type="research_run",
+                    entity_id=run_id,
+                    document_id=f"research-run-{run_id}",
+                )
+        except MemoryProviderError as exc:
+            return {"status": "failed", "message": exc.message}
+        except TimeoutError:
+            log.warning("research_memory_timeout")
+            return {"status": "failed", "message": "Saving to memory timed out."}
+        except Exception:
+            log.exception("research_memory_failed")
+            return {"status": "failed", "message": "Saving to memory failed (internal error)."}
+        return {
+            "status": "retained",
+            "evidence_items": len(evidence),
+            "items": receipt.items,
+            "processed_async": receipt.processed_async,
+        }
+
+    async def _top_evidence(
+        self, run_id: uuid.UUID, company: Company, competitors: Any
+    ) -> list[EvidenceRecord]:
+        names = {c.id: c.name for c in competitors}
+        async with self._db.service_session() as s:
+            rows = (
+                await s.scalars(
+                    select(Evidence)
+                    .where(Evidence.company_id == company.id, Evidence.research_run_id == run_id)
+                    .order_by(Evidence.confidence.desc(), Evidence.created_at)
+                    .limit(self._settings.memory_research_max_items)
+                )
+            ).all()
+        return [
+            EvidenceRecord(
+                id=e.id,
+                claim=e.claim,
+                category=e.category,
+                source_url=e.source_url,
+                source_title=e.source_title,
+                source_type=e.source_type,
+                confidence=float(e.confidence) if e.confidence is not None else None,
+                publication_date=e.publication_date,
+                collected_at=e.collected_at,
+                competitor_id=e.competitor_id,
+                subject_name=names.get(e.competitor_id, company.name)
+                if e.competitor_id
+                else company.name,
+            )
+            for e in rows
+        ]
 
     async def _search(self, sem: asyncio.Semaphore, task: SearchTask, max_results: int) -> _Outcome:
         assert self._providers.search is not None  # noqa: S101

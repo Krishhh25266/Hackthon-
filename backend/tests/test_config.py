@@ -47,3 +47,14 @@ def test_production_rejects_debug() -> None:
 def test_invalid_log_level_rejected() -> None:
     with pytest.raises(ValidationError):
         make_settings(log_level="LOUD")
+
+
+def test_production_requires_memory() -> None:
+    with pytest.raises(ValidationError, match="HINDSIGHT_BASE_URL"):
+        make_settings(app_env="production", cors_allowed_origins="https://app.example.com")
+
+
+def test_bank_prefix_is_validated() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(hindsight_bank_prefix="Bad Prefix!")
+    assert make_settings(hindsight_base_url="http://h:8888/").hindsight_base_url == "http://h:8888"

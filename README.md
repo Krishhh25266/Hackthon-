@@ -16,8 +16,8 @@ backend/            FastAPI service (Python 3.12+)
     schemas/        Pydantic request/response models
     services/       business logic (kept out of route handlers)
     agents/         research / analysis / strategy orchestration (Phases 4–6)
-    integrations/   provider clients: Supabase, OpenAI, Tavily, Firecrawl
-    memory/         Hindsight client + memory service (Phase 5)
+    integrations/   provider clients: Tavily, Firecrawl, Hindsight (OpenAI in Phase 6)
+    memory/         per-company memory: bank naming, records, isolation gateway
   tests/
 supabase/migrations SQL migrations incl. RLS policies (Phase 2)
 docs/               architecture and roadmap

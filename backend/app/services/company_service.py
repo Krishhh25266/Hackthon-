@@ -34,7 +34,7 @@ class CompanyService:
 
     async def create(self, user: CurrentUser, data: CompanyCreate) -> CompanyCreated:
         """Create the company (caller becomes owner) and any known competitors,
-        atomically. The Hindsight memory bank is provisioned in Phase 5."""
+        atomically. The memory bank is provisioned afterwards, in the background."""
         values = data.model_dump(mode="json", exclude={"competitors"})
         company = await self._companies.create(values)
         competitors = await self._competitors.create_many(

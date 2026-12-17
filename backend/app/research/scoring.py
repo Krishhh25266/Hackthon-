@@ -22,9 +22,21 @@ SOURCE_WEIGHTS: dict[str, float] = {
     "news": 0.6,
     "app_store": 0.55,
     "review_platform": 0.5,
+    # Company-profile pages compiled by data providers: second-hand summaries.
+    "data_aggregator": 0.45,
     "web": 0.4,
     "mock": 0.0,
 }
+
+DATA_AGGREGATOR_DOMAINS = (
+    "tavily.com",  # Tavily's /knowledge company profiles appear in its own results
+    "crunchbase.com",
+    "zoominfo.com",
+    "pitchbook.com",
+    "cbinsights.com",
+    "craft.co",
+    "owler.com",
+)
 
 REVIEW_DOMAINS = (
     "trustpilot.com",
@@ -58,6 +70,8 @@ def classify_source(url: str, *, official_domain: str | None, news: bool, mock: 
         return "app_store"
     if _matches(host, REVIEW_DOMAINS):
         return "review_platform"
+    if _matches(host, DATA_AGGREGATOR_DOMAINS):
+        return "data_aggregator"  # checked before `news`: a profile page is not news
     if news:
         return "news"
     return "web"

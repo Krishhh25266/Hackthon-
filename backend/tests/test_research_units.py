@@ -226,3 +226,18 @@ def test_build_providers_from_settings() -> None:
     assert live.search.name == "tavily" and live.extraction.name == "firecrawl"  # type: ignore[union-attr]
     mock = build_providers(make_settings(research_provider_mode="mock"))
     assert mock.mock and mock.search.name == "mock"  # type: ignore[union-attr]
+
+
+def test_aggregator_profiles_are_not_news() -> None:
+    url = "https://tavily.com/knowledge/company/yIg9BumgrtmF"
+    assert classify_source(url, official_domain=None, news=True, mock=False) == "data_aggregator"
+    assert (
+        classify_source(
+            "https://www.crunchbase.com/organization/shopify",
+            official_domain=None,
+            news=False,
+            mock=False,
+        )
+        == "data_aggregator"
+    )
+    assert confidence("data_aggregator", 1.0) == 0.45

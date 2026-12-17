@@ -10,6 +10,7 @@ from app.api.deps import (
     CompanyAccess,
     TenantSession,
     get_database,
+    get_memory_provider,
     get_research_providers,
     require_company_role,
 )
@@ -17,6 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.security import CurrentUser, get_current_user
 from app.db.database import Database
 from app.db.models import MemberRole
+from app.integrations.memory.types import MemoryProvider
 from app.schemas.common import ErrorResponse, Page, PageParams
 from app.schemas.research import EvidenceOut, ResearchRequest, ResearchRunOut
 from app.services.research_service import ResearchService
@@ -49,6 +51,7 @@ async def start_research(
     session: AsyncSession = TenantSession,
     db: Database = Depends(get_database),
     providers: ResearchProviders = Depends(get_research_providers),
+    memory: MemoryProvider | None = Depends(get_memory_provider),
     settings: Settings = Depends(get_settings),
 ) -> ResearchRunOut:
     await fail_stale_runs(
@@ -56,7 +59,7 @@ async def start_research(
     )
     run = await ResearchService(session).create_run(access, body, providers, settings)
     # Background tasks start after the response, i.e. after the run row is committed.
-    background.add_task(ResearchAgent(db, providers, settings).run, run.id, run.company_id)
+    background.add_task(ResearchAgent(db, providers, settings, memory).run, run.id, run.company_id)
     return run
 
 

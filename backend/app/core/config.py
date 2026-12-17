@@ -99,6 +99,13 @@ class Settings(BaseSettings):
     # --- Memory ---
     hindsight_base_url: str | None = None
     hindsight_api_key: SecretStr | None = None
+    # Prefix of every bank ID (e.g. "be-prod", "be-dev") so environments sharing one
+    # Hindsight server never share banks.
+    hindsight_bank_prefix: str = Field(
+        default="businessedge", pattern=r"^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$"
+    )
+    hindsight_timeout_seconds: int = Field(default=60, ge=5, le=600)
+    memory_research_max_items: int = Field(default=40, ge=0, le=200)
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
@@ -144,9 +151,11 @@ class Settings(BaseSettings):
                 raise ValueError("CORS_ALLOWED_ORIGINS must not contain '*' in production")
             if self.research_provider_mode == "mock":
                 raise ValueError("RESEARCH_PROVIDER_MODE=mock is not allowed in production")
+            if self.hindsight_base_url is None:
+                raise ValueError("HINDSIGHT_BASE_URL is required in production (memory is core)")
         return self
 
-    @field_validator("supabase_url")
+    @field_validator("supabase_url", "hindsight_base_url")
     @classmethod
     def _strip_trailing_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else value

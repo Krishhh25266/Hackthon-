@@ -47,7 +47,11 @@ def test_openapi_available_outside_production(client: TestClient) -> None:
 
 
 def test_docs_disabled_in_production() -> None:
-    settings = make_settings(app_env="production", cors_allowed_origins="https://app.example.com")
+    settings = make_settings(
+        app_env="production",
+        cors_allowed_origins="https://app.example.com",
+        hindsight_base_url="https://memory.example.com",
+    )
     with TestClient(create_app(settings)) as c:
         assert c.get("/docs").status_code == 404
         assert c.get("/openapi.json").status_code == 404

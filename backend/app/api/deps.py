@@ -98,3 +98,22 @@ def get_research_providers(request: Request, settings: Settings = Depends(get_se
         providers = build_providers(settings)
         request.app.state.research_providers = providers
     return providers
+
+
+def get_memory_provider(request: Request, settings: Settings = Depends(get_settings)):  # noqa: ANN201
+    """The memory provider (Hindsight), built once per app; None when not configured.
+    There is deliberately no mock fallback."""
+    if not hasattr(request.app.state, "memory_provider"):
+        request.app.state.memory_provider = build_memory_provider(settings)
+    return request.app.state.memory_provider
+
+
+def build_memory_provider(settings: Settings):  # noqa: ANN201
+    if settings.hindsight_base_url is None:
+        return None
+    from app.integrations.hindsight_client import HindsightMemoryProvider
+
+    key = settings.hindsight_api_key.get_secret_value() if settings.hindsight_api_key else None
+    return HindsightMemoryProvider(
+        settings.hindsight_base_url, key, timeout_seconds=settings.hindsight_timeout_seconds
+    )

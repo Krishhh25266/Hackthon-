@@ -17,11 +17,12 @@
 | Concern | PostgreSQL (Supabase) | Hindsight |
 |---|---|---|
 | Companies, members, competitors, metrics | ✅ source of truth | context summary only |
-| Raw evidence with source URLs | ✅ | verified, meaningful observations (with provenance) |
+| Raw evidence with source URLs | ✅ source of truth | highest-confidence excerpts per run, labelled unverified, with source URL and evidence ID |
 | Analyses, recommendations, actions, outcomes | ✅ queryable records | decisions, rationale, results, lessons |
 | Live research | ❌ (Tavily/Firecrawl) | ❌ — memory is history, not current fact |
 
-Historical memories are re-verified against fresh research before being treated as current.
+Historical memories are to be re-checked against fresh research before being treated as current
+(Phase 6, when analysis consumes memory).
 
 ## Phase 1 foundation (implemented)
 
@@ -212,6 +213,86 @@ and has confidence 0. The run records `provider_mode: mock`.
 
 **Migration `20261216210000_research_sources.sql`** adds `source_documents` with RLS (members
 read, analysts write), `evidence.source_document_id`, and the one-active-run index.
+
+## Phase 5: persistent memory with Hindsight (implemented)
+
+**SDK.** `hindsight-client 1.3.2`, checked against its installed source: `acreate_bank`
+(PUT, idempotent), `aretain_batch`, `arecall`, `areflect` and `banks.delete_bank`. The SDK
+retries only idempotent reads when the server is at capacity; writes are never retried.
+`app/integrations/hindsight_client.py` adapts it to the `MemoryProvider` protocol and maps
+errors to `MemoryProviderError` with a fixed, safe message:
+- 401/403 → bad credentials,
+- 404 → bank missing,
+- 429/503 → busy (retryable),
+- connection failures → unavailable.
+
+Raw server messages are never returned.
+
+**One bank per company, three layers of isolation** (`app/memory/gateway.py`):
+1. Code gets a `CompanyMemory` only for a company it has authorized: through the membership
+   check in the API, or as the company that owns the row in background jobs. No request field
+   names a bank; unknown fields are rejected.
+2. The bank ID is `{HINDSIGHT_BANK_PREFIX}-company-{company_uuid}`. It must equal
+   `companies.memory_bank_id` (set only by the backend). On a mismatch the request is
+   refused and nothing is sent. Different prefixes keep environments apart on a shared
+   server.
+3. Every stored memory carries `company:{id}` and `metadata.company_id`:
+   - writes without them are refused;
+   - recalled memories marked for another company are dropped;
+   - a reflection citing one is withheld (`memory_isolation_error`).
+
+   Unmarked memories, such as server-made observations, are judged by their bank.
+
+**What is stored** (`app/memory/records.py`):
+| kind | written when | read as |
+|---|---|---|
+| `company_profile` | onboarding (background) and each research run (`update_mode=replace`) | `user_provided` |
+| `research_evidence` | after each non-mock research run: the top `MEMORY_RESEARCH_MAX_ITEMS` by confidence | `unverified_research` |
+| `research_run_summary` | with the evidence | `system_record` |
+| `user_note` | `POST /memory/notes` | `user_provided` |
+
+Fact type `observation` (consolidated by Hindsight) is labelled `memory_synthesis`.
+- Empty profile fields are left out; nothing is filled in.
+- Mock research output never enters memory.
+- Retain is asynchronous on the server, so runs don't wait on fact extraction.
+
+**API** (`/api/v1/companies/{id}/memory`):
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `GET ""` | viewer | status |
+| `POST /recall` | viewer | search memory; can filter by kind, which becomes a tag filter with `any_strict` |
+| `POST /reflect` | analyst | answer from memory; labelled `answer_type: interpretation`, with the memories it was based on |
+| `POST /notes` | analyst | add a team note (202) |
+| `GET /events` | viewer | audit log |
+
+Without `HINDSIGHT_BASE_URL` these return 503; there is no mock memory. Production refuses to
+start without it.
+
+**Failure handling.**
+- Onboarding never fails because of memory: a failed provision is audited and retried on first
+  use.
+- A bank missing on the server (for example after a reset) is recreated once, under the same ID,
+  and the call retried.
+- A memory failure during research is recorded in `stats.memory` and `memory_events`; the
+  research status is unchanged.
+- Deleting a company deletes its bank (best effort, after commit).
+
+**Audit.** `memory_events` records operation, outcome, latency, counts, operation IDs and
+the entity (for example a research run). It never stores memory content or query text.
+
+**Testing.** `tests/fake_hindsight.py` serves the Hindsight REST routes over real HTTP, so
+the real SDK runs end to end. Tests cover:
+- request shapes,
+- error mapping,
+- cross-company leakage,
+- planted foreign memories,
+- mismatched banks and recovery from a missing bank,
+- memory during research (retained, outage, mock),
+- roles and the audit contents.
+
+A mutation check confirmed that disabling the foreign-memory filter makes the suite fail. No
+real Hindsight server was available here: it needs an LLM key and model downloads this
+environment cannot reach.
 
 ## Decisions pending (to verify against current docs before implementing)
 
