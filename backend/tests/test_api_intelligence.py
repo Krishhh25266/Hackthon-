@@ -505,3 +505,17 @@ async def test_authenticated_cannot_write_analysis_tables(make_client, users, mi
         assert n == 0  # RLS hides other tenants
     finally:
         await db.dispose()
+
+
+def test_unexpected_crash_fails_safely(make_client, users, llm) -> None:  # noqa: ANN001
+    client = make_client()
+    co = onboard(client, users["owner"])
+    research(client, co, users["owner"])
+    llm.fail["GapAnalysisOutput"] = RuntimeError("connection reset; key sk-live-SECRET")
+    a = finished(client, analyse(client, co, users["owner"]).json()["id"], users["owner"])
+    assert a["status"] == "failed"
+    assert a["error_message"] == "Analysis failed due to an internal error."
+    assert "SECRET" not in json.dumps(a)
+    # The company can analyse again afterwards.
+    del llm.fail["GapAnalysisOutput"]
+    assert analyse(client, co, users["owner"]).status_code == 202

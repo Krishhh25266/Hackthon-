@@ -9,7 +9,7 @@
 | 5 | Hindsight: per-company banks, retain / recall / reflect, wired into workflows | ✅ done (tested against a protocol-level fake; not yet against a live Hindsight server) |
 | 6 | Intelligence: benchmarking, gap analysis, strategy generation, priority scoring | ✅ done (scripted model in tests; no live OpenAI call yet) |
 | 7 | Execution + outcomes: lifecycle, actions, outcomes, memory feedback loop | ✅ done |
-| 8 | Quality + deployment: coverage, auth tests, deployment docs and config | |
+| 8 | Quality + deployment: coverage, auth tests, deployment docs and config | ✅ done (image and CI steps run locally; not yet deployed) |
 
 ## Phase 2: remaining steps on the real project
 
@@ -61,3 +61,13 @@
       that leaves the score factors to the backend.
 - [ ] Notifications or reminders for overdue actions (needs a scheduler; see `monitoring_jobs`).
 - [ ] Metric definitions shared across outcomes, so the same metric is measured the same way.
+
+## Phase 8 follow-ups
+
+- [ ] First deployment: apply all migrations to the Supabase project, run the advisors,
+      choose the database login role (readiness `database_roles` must be `ok`), deploy,
+      and work through the release checklist in `docs/DEPLOYMENT.md`.
+- [ ] Push the branch and confirm the GitHub Actions workflow passes on GitHub.
+- [ ] Gateway rate limiting per IP and per user.
+- [ ] Pin the base image by digest and refresh it on a schedule (e.g. Dependabot or Renovate).
+- [ ] Move background jobs to a worker queue if deploy-time interruptions become a problem.

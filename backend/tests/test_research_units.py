@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 from firecrawl.v2.types import Document, DocumentMetadata
-from firecrawl.v2.utils.error_handler import RateLimitError, UnauthorizedError
+from firecrawl.v2.utils.error_handler import (
+    FirecrawlError,
+    RateLimitError,
+    RequestTimeoutError,
+    UnauthorizedError,
+    WebsiteNotSupportedError,
+)
 from tavily import errors as tavily_errors
 
 from app.db.models import CompetitorRelationship as R
@@ -190,6 +196,11 @@ async def test_firecrawl_maps_document(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (RateLimitError("slow down", 429), True),
         (UnauthorizedError("bad key", 401), False),
+        (RequestTimeoutError("slow", 408), True),
+        (WebsiteNotSupportedError("no", 403), False),
+        (FirecrawlError("server", 502), True),
+        (FirecrawlError("client", 400), False),
+        (RuntimeError("socket closed sk-secret"), True),
     ],
 )
 async def test_firecrawl_error_mapping(
@@ -204,6 +215,7 @@ async def test_firecrawl_error_mapping(
     with pytest.raises(ResearchProviderError) as err:
         await provider.extract("https://acme.example")
     assert err.value.retryable is retryable
+    assert "secret" not in err.value.message and err.value.message.startswith("Firecrawl")
 
 
 def test_mock_mode_refused_in_production() -> None:

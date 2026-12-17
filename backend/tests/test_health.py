@@ -3,6 +3,17 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from tests.conftest import make_settings
 
+# The minimum a production instance must be given (no real hosts are contacted:
+# the database URL points at a closed local port).
+PRODUCTION = {
+    "app_env": "production",
+    "cors_allowed_origins": "https://app.example.com",
+    "hindsight_base_url": "https://memory.example.com",
+    "supabase_url": "https://ref.supabase.co",
+    "database_url": "postgresql+asyncpg://u:p@127.0.0.1:1/db",
+    "database_ssl_mode": "require",
+}
+
 
 def test_health_ok(client: TestClient) -> None:
     resp = client.get("/health")
@@ -34,8 +45,9 @@ def test_readiness_reports_booleans_only() -> None:
     with TestClient(create_app(settings)) as c:
         resp = c.get("/health/ready")
     body = resp.json()
-    assert resp.status_code == 200
-    assert body["status"] == "degraded"
+    assert resp.status_code == 503  # no database configured: cannot serve
+    assert body["status"] == "unavailable"
+    assert body["checks"] == {"database": "not_configured"}
     assert body["integrations"]["tavily"] is True
     assert body["integrations"]["openai"] is False
     assert "tvly-secret-value" not in resp.text
@@ -47,11 +59,7 @@ def test_openapi_available_outside_production(client: TestClient) -> None:
 
 
 def test_docs_disabled_in_production() -> None:
-    settings = make_settings(
-        app_env="production",
-        cors_allowed_origins="https://app.example.com",
-        hindsight_base_url="https://memory.example.com",
-    )
+    settings = make_settings(**PRODUCTION)
     with TestClient(create_app(settings)) as c:
         assert c.get("/docs").status_code == 404
         assert c.get("/openapi.json").status_code == 404

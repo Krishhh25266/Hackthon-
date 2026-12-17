@@ -506,10 +506,63 @@ from this environment.
 - Mutation checks: removing the open-action guard or the history trigger makes the
   suite fail.
 
+## Phase 8: quality and deployment (implemented)
+
+**Access matrix** (`tests/test_api_access_matrix.py`). Instead of a list of routes kept by
+hand, the test enumerates every operation in the OpenAPI document and seeds a real record
+of every kind for one company. A new endpoint is therefore covered automatically, and an
+unknown write without a test body fails the test until one is added. It asserts:
+- every non-health route answers 401 with no token, a token signed by another key, a
+  non-Bearer scheme, or an expired token;
+- a member of another company gets 404 on every route naming this company's records. It
+  never gets 403, which would confirm the record exists, and the company's data is
+  unchanged afterwards;
+- a viewer gets 403 on every write that needs analyst or above, can read every resource,
+  and changes nothing.
+
+A mutation check (an action update downgraded to viewer) fails it.
+
+**Coverage.**
+- `pytest --cov` reports branch coverage, with `concurrency = ["greenlet", "thread"]`.
+  Without that, code run inside SQLAlchemy's async greenlets and TestClient's thread was
+  reported as missed (46% shown for the fully exercised execution service).
+- Coverage is 95.5%, with a 90% floor.
+- Tests were added for the remaining gaps:
+  - mapping database errors to HTTP without leaking SQL or values;
+  - Firecrawl error mapping;
+  - provider factories;
+  - the analysis crash path.
+
+**Hardening.**
+- **Production startup** also requires `SUPABASE_URL`, `DATABASE_URL` and an encrypted
+  database connection (`DATABASE_SSL_MODE` `require`, or `verify-full` with a CA file).
+- **Configuration errors leak nothing.** Pydantic used to print the raw input, including
+  the database URL and API keys, when startup validation failed. `hide_input_in_errors`
+  now stops that, and no validator echoes a value.
+- **Request bodies over `MAX_REQUEST_BODY_BYTES`** get 413. A body with Content-Length is
+  judged by the header; a chunked body is read up to the limit, so no more than the limit
+  is ever buffered.
+- **Security headers on every response:**
+  - `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`;
+  - `Cache-Control: no-store`, because responses carry tenant data;
+  - HSTS, in production only.
+- **Readiness** probes the database: connection, role switching, and the presence of
+  each table-adding migration (a test keeps `SCHEMA_SENTINELS` in step with the
+  migrations). It answers 503 when any probe fails.
+
+**Deployment.**
+- **Image:** multi-stage, non-root, with read-only code, no `Server` header and a
+  graceful shutdown. Workers and trusted proxies come from the environment. An optional
+  build secret carries the CA of a TLS-inspecting proxy without storing it.
+- **CI:** lint, tests against fresh Postgres with no skips allowed, a coverage floor,
+  `pip-audit`, and an image build that must refuse to start unconfigured.
+- **Guide:** see `docs/DEPLOYMENT.md`.
+
 ## Decisions pending (to verify against current docs before implementing)
 
-- **Rate limiting:** research and analysis have database-backed daily caps per company. Per-user
-  request rate limiting is still open.
+- **Rate limiting:** research and analysis have database-backed daily caps per company.
+  Per-IP and per-user request limits belong at the gateway (see `docs/DEPLOYMENT.md`); the
+  app has no global limiter.
 - **Band AI Desktop:** a development-workflow tool for coordinating coding agents, not a
   runtime dependency. No programmatic integration is planned unless its documented
   capabilities call for one.

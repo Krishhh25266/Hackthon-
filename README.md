@@ -36,14 +36,14 @@ cp .env.example .env             # then fill in values; .env is git-ignored
 ```
 
 - Liveness: `GET /health`
-- Configuration readiness (booleans only): `GET /health/ready`
+- Readiness (database reachable, roles and migrations in place; booleans only): `GET /health/ready`
 - Current user and memberships: `GET /api/v1/me` (Supabase access token required)
 - OpenAPI docs (disabled in production): `http://localhost:8000/docs`
 
-Tests and lint:
+Tests and lint (coverage floor 90%, configured in `pyproject.toml`):
 
 ```bash
-cd backend && .venv/bin/python -m pytest && .venv/bin/ruff check . && .venv/bin/ruff format --check .
+cd backend && .venv/bin/python -m pytest --cov && .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
 Database integration tests (RLS, tenant isolation, auth end to end) need a disposable
@@ -59,13 +59,14 @@ Apply the schema to Supabase with the Supabase CLI v3 (`supabase link`, then
 before changing a hosted project), or run `supabase/migrations/*.sql` in the SQL editor in
 filename order.
 
-## Docker
+## Docker and deployment
 
 ```bash
 cd backend && docker build -t businessedge-backend . && \
   docker run -p 8000:8000 --env-file .env businessedge-backend
 ```
 
-The image runs as a non-root user with `APP_ENV=production` and JSON logs by default.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+The image runs as a non-root user with `APP_ENV=production` and JSON logs by default; in
+production it refuses to start without Supabase, the database (with TLS) and Hindsight
+configured. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the Supabase setup, health
+checks, scaling notes and the release checklist. CI: `.github/workflows/backend.yml`.

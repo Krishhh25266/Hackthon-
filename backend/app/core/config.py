@@ -36,6 +36,8 @@ class Integration(StrEnum):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
+        # Validation errors must never echo configuration values (they include secrets).
+        hide_input_in_errors=True,
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
@@ -50,6 +52,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = False
     api_v1_prefix: str = "/api/v1"
+    # Requests with larger bodies are refused with 413 before they are parsed.
+    max_request_body_bytes: int = Field(default=1_048_576, ge=1024, le=50 * 1_048_576)
     cors_allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     # --- Supabase Auth ---
@@ -77,6 +81,11 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, ge=1, le=50)
     database_max_overflow: int = Field(default=5, ge=0, le=50)
     database_statement_timeout_ms: int = Field(default=15000, ge=100)
+    # TLS to Postgres. "prefer" (dev default) encrypts if offered but does not verify;
+    # production requires "require" (encrypted) or "verify-full" (encrypted, certificate
+    # and host verified against DATABASE_SSL_ROOT_CERT, e.g. Supabase's CA certificate).
+    database_ssl_mode: Literal["disable", "prefer", "require", "verify-full"] = "prefer"
+    database_ssl_root_cert: str | None = None
 
     # --- AI ---
     openai_api_key: SecretStr | None = None
@@ -126,7 +135,7 @@ class Settings(BaseSettings):
     def _valid_log_level(cls, value: str) -> str:
         level = value.upper()
         if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
-            raise ValueError(f"invalid LOG_LEVEL: {value!r}")
+            raise ValueError("invalid LOG_LEVEL (use DEBUG, INFO, WARNING, ERROR or CRITICAL)")
         return level
 
     @field_validator(
@@ -140,6 +149,7 @@ class Settings(BaseSettings):
         "tavily_api_key",
         "firecrawl_api_key",
         "hindsight_api_key",
+        "database_ssl_root_cert",
         mode="before",
     )
     @classmethod
@@ -160,6 +170,16 @@ class Settings(BaseSettings):
                 raise ValueError("RESEARCH_PROVIDER_MODE=mock is not allowed in production")
             if self.hindsight_base_url is None:
                 raise ValueError("HINDSIGHT_BASE_URL is required in production (memory is core)")
+            if self.supabase_url is None:
+                raise ValueError("SUPABASE_URL is required in production (authentication)")
+            if self.database_url is None:
+                raise ValueError("DATABASE_URL is required in production")
+            if self.database_ssl_mode not in ("require", "verify-full"):
+                raise ValueError(
+                    "DATABASE_SSL_MODE must be 'require' or 'verify-full' in production"
+                )
+        if self.database_ssl_mode == "verify-full" and not self.database_ssl_root_cert:
+            raise ValueError("DATABASE_SSL_MODE=verify-full needs DATABASE_SSL_ROOT_CERT")
         return self
 
     @field_validator("supabase_url", "hindsight_base_url")

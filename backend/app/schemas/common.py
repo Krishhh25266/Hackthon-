@@ -34,8 +34,9 @@ class HealthResponse(BaseModel):
 
 
 class ReadinessResponse(BaseModel):
-    status: Literal["ready", "degraded"]
+    status: Literal["ready", "degraded", "unavailable"]
     integrations: dict[str, bool]
+    checks: dict[str, Literal["ok", "failed", "not_configured"]]
 
 
 # --- Inputs & pagination ---------------------------------------------------------

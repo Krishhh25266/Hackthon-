@@ -50,6 +50,8 @@ ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL")
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if ADMIN_URL:
         return
+    if os.environ.get("REQUIRE_DB_TESTS"):  # CI: a missing database must not pass silently
+        raise pytest.UsageError("REQUIRE_DB_TESTS is set but TEST_DATABASE_ADMIN_URL is not.")
     skip = pytest.mark.skip(reason="TEST_DATABASE_ADMIN_URL not set")
     for item in items:
         if "db" in item.keywords:

@@ -21,3 +21,15 @@ ignore = ["B008"]  # FastAPI Depends() in defaults
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106"]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+# SQLAlchemy's async layer runs ORM code inside greenlets, and TestClient runs the app
+# in a worker thread: both must be traced or covered code is reported as missed.
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+fail_under = 90
+skip_covered = true
+show_missing = true

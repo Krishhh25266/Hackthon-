@@ -58,3 +58,34 @@ def test_bank_prefix_is_validated() -> None:
     with pytest.raises(ValidationError):
         make_settings(hindsight_bank_prefix="Bad Prefix!")
     assert make_settings(hindsight_base_url="http://h:8888/").hindsight_base_url == "http://h:8888"
+
+
+def test_provider_factories_follow_configuration() -> None:
+    from app.api.deps import build_llm_provider, build_memory_provider
+    from app.integrations.hindsight_client import HindsightMemoryProvider
+    from app.integrations.openai_client import OpenAIProvider
+
+    assert build_llm_provider(make_settings()) is None
+    assert build_llm_provider(make_settings(openai_api_key="sk-x")) is None  # model required
+    assert build_llm_provider(make_settings(openai_model="m")) is None
+    assert isinstance(
+        build_llm_provider(make_settings(openai_api_key="sk-x", openai_model="m")), OpenAIProvider
+    )
+    assert build_memory_provider(make_settings()) is None
+    assert isinstance(
+        build_memory_provider(make_settings(hindsight_base_url="http://h:8888")),
+        HindsightMemoryProvider,
+    )
+
+
+def test_configuration_errors_never_echo_values() -> None:
+    with pytest.raises(ValidationError) as err:
+        make_settings(
+            app_env="production",
+            database_url="postgresql+asyncpg://u:SUPERSECRETPW@h/db",
+            openai_api_key="sk-LEAKME",
+            log_level="sk-LEAK2",  # also a field-level failure
+        )
+    text = str(err.value) + repr(err.value)  # what a failed startup prints
+    for secret in ("SUPERSECRETPW", "sk-LEAKME", "sk-LEAK2"):
+        assert secret not in text

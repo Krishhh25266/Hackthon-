@@ -1,6 +1,8 @@
+import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
 
 from app.core.exceptions import ConfigurationError, NotFoundError
 from app.main import create_app
@@ -26,6 +28,15 @@ def _client_with_test_routes() -> TestClient:
     @r.get("/_t/boom")
     async def boom() -> None:
         raise RuntimeError("database password is hunter2")
+
+    @r.get("/_t/db/{sqlstate}")
+    async def db(sqlstate: str) -> None:
+        class Orig(Exception):
+            pass
+
+        orig = Orig("duplicate key (email)=(ceo@acme.co) in constraint secret_idx")
+        orig.sqlstate = sqlstate  # type: ignore[attr-defined]
+        raise DBAPIError("insert into users values ('ceo@acme.co')", {}, orig)
 
     @r.post("/_t/validate")
     async def validate(p: Payload) -> Payload:
@@ -69,3 +80,23 @@ def test_unknown_route_uses_envelope(client: TestClient) -> None:
     resp = client.get("/api/v1/does-not-exist")
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "status", "code"),
+    [
+        ("23505", 409, "conflict"),
+        ("23503", 409, "conflict"),
+        ("23514", 422, "constraint_violation"),
+        ("23502", 422, "constraint_violation"),
+        ("22001", 422, "constraint_violation"),
+        ("42501", 403, "permission_denied"),
+        ("XX000", 500, "internal_error"),
+    ],
+)
+def test_database_errors_are_mapped_without_leaking(sqlstate: str, status: int, code: str) -> None:
+    resp = _client_with_test_routes().get(f"/_t/db/{sqlstate}")
+    assert resp.status_code == status
+    assert resp.json()["error"]["code"] == code
+    for leaked in ("ceo@acme.co", "secret_idx", "insert into"):
+        assert leaked not in resp.text
