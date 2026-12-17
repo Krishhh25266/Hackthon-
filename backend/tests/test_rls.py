@@ -281,26 +281,49 @@ async def test_composite_fk_blocks_cross_company_references(db: Database, tenant
 
 
 async def test_verified_evidence_requires_source(db: Database, tenants: dict) -> None:
+    # Evidence is written by the backend (service role); the constraint still applies there.
     with pytest.raises(DBAPIError, match="check constraint"):
-        await q(
-            db,
-            tenants["owner_a"],
-            "insert into evidence (company_id, category, claim, confidence, "
-            "verification_status) values (:a, 'pricing', 'x', 0.9, 'verified')",
-            a=tenants["a"],
-        )
+        async with db.service_session() as s:
+            await s.execute(
+                text(
+                    "insert into evidence (company_id, category, claim, confidence, "
+                    "verification_status) values (:a, 'pricing', 'x', 0.9, 'verified')"
+                ),
+                {"a": tenants["a"]},
+            )
 
 
-async def test_memory_events_append_only(db: Database, tenants: dict) -> None:
-    await q(
-        db,
-        tenants["owner_a"],
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "insert into evidence (company_id, category, claim, confidence) "
+        "values (:a, 'pricing', 'planted', 1)",
+        "update evidence set verification_status = 'verified'",
+        "insert into research_runs (company_id, status) values (:a, 'completed')",
+        "update research_runs set stats = '{}'",
+        "insert into source_documents (company_id, url, source_type, provider, "
+        "retrieval_method) values (:a, 'https://x.example', 'web', 'tavily', 'search')",
+        "update source_documents set title = 'x'",
         "insert into memory_events (company_id, operation, status) "
         "values (:a, 'retain', 'succeeded')",
-        a=tenants["a"],
-    )
+        "update memory_events set status = 'failed'",
+    ],
+)
+async def test_provenance_and_audit_are_backend_only(db: Database, tenants: dict, sql: str) -> None:
+    """Members (even owners) cannot write research provenance or the memory audit log
+    through the Data API; only the backend's service role records them."""
     with pytest.raises(DBAPIError, match="permission denied"):
-        await q(db, tenants["owner_a"], "update memory_events set status='failed'")
+        await q(db, tenants["owner_a"], sql, a=tenants["a"])
+
+
+async def test_profile_email_follows_auth(db: Database, tenants: dict, superuser) -> None:  # noqa: ANN001
+    uid = tenants["owner_a"]
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await q(db, uid, "update profiles set email = 'ceo@victim.example' where id = :u", u=uid)
+    await q(db, uid, "update profiles set full_name = 'Ada' where id = :u", u=uid)
+    await superuser.execute("update auth.users set email = 'new@acme.example' where id = $1", uid)
+    row = await superuser.fetchrow("select email, full_name from profiles where id = $1", uid)
+    assert (row["email"], row["full_name"]) == ("new@acme.example", "Ada")
 
 
 # --- Session mechanics ------------------------------------------------------------------

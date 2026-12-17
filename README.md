@@ -54,10 +54,8 @@ cd backend && scripts/local_test_db.sh start
 TEST_DATABASE_ADMIN_URL=postgresql://postgres@localhost:54329/postgres .venv/bin/python -m pytest
 ```
 
-Apply the schema to Supabase with the Supabase CLI v3 (`supabase link`, then
-`supabase db push --remote`; v3 targets the local stack unless `--remote` is given and asks
-before changing a hosted project), or run `supabase/migrations/*.sql` in the SQL editor in
-filename order.
+Apply the schema to Supabase in filename order, as described in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (Supabase CLI `db push`, or the SQL editor).
 
 ## Docker and deployment
 

@@ -22,6 +22,7 @@ from app.core.exceptions import (
     db_error_sqlstate,
 )
 from app.core.security import CurrentUser
+from app.db.database import Database
 from app.db.models import Competitor, Evidence, MemberRole, ResearchRun, RunStatus
 from app.schemas.common import Page
 from app.schemas.research import EvidenceOut, ResearchRequest, ResearchRunOut
@@ -39,6 +40,7 @@ class ResearchService:
         req: ResearchRequest,
         providers: ResearchProviders,
         settings: Settings,
+        db: Database,
     ) -> ResearchRunOut:
         # Fail fast, with a clear reason, if research can't actually run.
         if providers.search is None:
@@ -78,19 +80,23 @@ class ResearchService:
             "max_results_per_query": req.max_results_per_query,
             "provider_mode": "mock" if providers.mock else "live",
         }
+        # Research runs are backend records (users cannot write them through the Data API),
+        # so the row is created with the service role, after the checks above.
         try:
-            run = (
-                await self._s.scalars(
-                    insert(ResearchRun)
-                    .values(
-                        company_id=access.company_id,
-                        status=RunStatus.QUEUED,
-                        research_scope=scope,
-                        requested_by=access.user.id,
+            async with db.service_session() as svc:
+                run = (
+                    await svc.scalars(
+                        insert(ResearchRun)
+                        .values(
+                            company_id=access.company_id,
+                            status=RunStatus.QUEUED,
+                            research_scope=scope,
+                            requested_by=access.user.id,
+                        )
+                        .returning(ResearchRun)
                     )
-                    .returning(ResearchRun)
-                )
-            ).one()
+                ).one()
+                out = ResearchRunOut.model_validate(run)
         except DBAPIError as exc:
             if db_error_sqlstate(exc) == "23505":  # research_runs_one_active_per_company
                 raise ConflictError(
@@ -98,9 +104,9 @@ class ResearchService:
                 ) from None
             raise
         logger.info(
-            "research_run_queued", research_run_id=str(run.id), competitors=len(competitor_ids)
+            "research_run_queued", research_run_id=str(out.id), competitors=len(competitor_ids)
         )
-        return ResearchRunOut.model_validate(run)
+        return out
 
     async def _resolve_competitors(
         self, company_id: uuid.UUID, req: ResearchRequest, settings: Settings

@@ -558,6 +558,27 @@ A mutation check (an action update downgraded to viewer) fails it.
   `pip-audit`, and an image build that must refuse to start unconfigured.
 - **Guide:** see `docs/DEPLOYMENT.md`.
 
+## Pre-merge review fixes
+
+The pre-merge review (`20261217130000_lock_provenance_and_profiles.sql`) found two gaps
+in what users could write directly through the Data API:
+- **Research provenance and the memory audit log are backend-only.** Phase 6 had locked
+  analysis output, but `evidence`, `research_runs` and `source_documents` were still
+  writable by analysts, and analysts could insert into `memory_events`. A member could
+  therefore insert "verified" evidence, rewrite run statistics or forge audit rows, and
+  that evidence fed analysis scores. The insert and update policies and privileges are
+  now gone:
+  - the backend writes these rows through the service role (research runs are now
+    created that way too, like analyses);
+  - members keep read access, and admins keep delete.
+- **Profile email follows Supabase Auth.** The member list shows `profiles.email`, which
+  users could edit, so a member could appear as someone else. Users may now update
+  `full_name` only. A trigger on `auth.users` keeps the email in sync, and the
+  migration backfills existing rows.
+
+Tests in `tests/test_rls.py` try each blocked write as an owner. A mutation check
+(evidence lock-down removed) fails them.
+
 ## Decisions pending (to verify against current docs before implementing)
 
 - **Rate limiting:** research and analysis have database-backed daily caps per company.

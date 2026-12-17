@@ -57,7 +57,7 @@ async def start_research(
     await fail_stale_runs(
         db, older_than_minutes=settings.research_stale_run_minutes, company_id=access.company_id
     )
-    run = await ResearchService(session).create_run(access, body, providers, settings)
+    run = await ResearchService(session).create_run(access, body, providers, settings, db)
     # Background tasks start after the response, i.e. after the run row is committed.
     background.add_task(ResearchAgent(db, providers, settings, memory).run, run.id, run.company_id)
     return run

@@ -23,6 +23,10 @@ Hindsight server or OpenAI. See "Verified so far" at the end.
    `supabase db push --help` for your CLI version's flag that targets the hosted project.
    You can also run each file in the SQL editor. Migrations are forward-only and
    additive, so older code keeps working against a newer schema.
+   **If the repository is connected to Supabase's GitHub integration** (a "Supabase
+   Preview" check appears on pull requests), merging into the production branch can apply
+   `supabase/migrations/` to the linked project automatically. Check its settings
+   (Dashboard › Integrations › GitHub) before merging.
 3. **Run the Security and Performance Advisors** (Dashboard › Advisors, or
    `supabase db advisors`). The one `SECURITY DEFINER` function,
    `private.record_recommendation_transition`, is intentional. It is a trigger function
@@ -162,9 +166,9 @@ private network reachable only by the backend.
 
 `.github/workflows/backend.yml` runs on pull requests and on `main`:
 - `ruff check` and `ruff format --check`;
-- the full test suite against a fresh `postgres:16` service, with every migration and the
-  RLS tests. `REQUIRE_DB_TESTS=1` makes a missing database an error, not a skip, and the
-  branch coverage floor is 90%;
+- the full test suite against a fresh `postgres:17` service (Supabase's version), with
+  every migration and the RLS tests. `REQUIRE_DB_TESTS=1` makes a missing database an
+  error, not a skip, and the branch coverage floor is 90%;
 - `pip-audit` on the pinned requirements;
 - a Docker build, checking that the image refuses to start without configuration.
 
@@ -191,7 +195,7 @@ Verified in the development environment:
   connections encrypted), reports healthy and stops cleanly on SIGTERM;
 - production mode disables the docs and sends HSTS;
 - 3 MB bodies are refused with 413, both with Content-Length and chunked;
-- the test suite (267 tests, 95.5% branch coverage) passes on a fresh `postgres:16`.
+- the test suite (275 tests, 95.5% branch coverage) passes on fresh `postgres:16` and `postgres:17`.
 
 Not yet verified:
 - hosted Supabase (migrations, advisors, the `postgres` vs dedicated role choice, pooler

@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17  # the Supabase project runs Postgres 17
         env:
           # Disposable CI database; the tests create and drop their own database.
           POSTGRES_HOST_AUTH_METHOD: trust
