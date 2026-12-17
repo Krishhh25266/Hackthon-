@@ -294,10 +294,112 @@ A mutation check confirmed that disabling the foreign-memory filter makes the su
 real Hindsight server was available here: it needs an LLM key and model downloads this
 environment cannot reach.
 
+## Phase 6: intelligence engine (implemented)
+
+**SDK.** `openai 3.72.0`, checked against its installed source. `AsyncOpenAI.responses.parse`
+with `text_format=<Pydantic model>` sends a strict JSON-schema Structured Output and returns
+`output_parsed`. Calls use `store=False`, so the provider does not keep responses.
+`app/integrations/openai_client.py` adapts it to the `LLMProvider` protocol. It maps every
+SDK error to `LLMError` with a fixed, safe message:
+- auth/permission → bad credentials,
+- 429 → rate limited (retryable),
+- 5xx, timeout, connection → unavailable (retryable),
+- 400 → refused,
+- output cut off, filtered, incomplete, or a refusal/empty parse → reported as such.
+
+Provider messages are never returned. Without `OPENAI_API_KEY` **and** `OPENAI_MODEL` the
+analysis endpoint returns 503. No model name is hard-coded.
+
+**Pipeline** (`app/agents/analysis_agent.py`, background task, service-role session). It
+runs on the evidence of one research run, by default the latest completed one:
+1. **Evidence pack.** Up to `ANALYSIS_MAX_EVIDENCE_ITEMS` excerpts, balanced round-robin
+   across the company and each competitor, highest confidence first. The model sees aliases
+   only: `E1…` for evidence, `SELF` for the company, `C1…` for competitors. Database IDs
+   never reach it.
+2. **Benchmark extraction:** one call per subject that has evidence, three at a time.
+   Accepted values become `competitor_snapshots`. Dimensions the model reports as unsupported
+   are stored as `is_available = false` with `value = NULL`. A missing value is never a zero.
+3. **Gap analysis:** comparisons, gaps, opportunities and explicitly unavailable data.
+4. **Strategy:** up to `max_recommendations` (1–10) recommendations, each scored.
+5. **Memory.** Before the run, earlier profile, notes, run summaries, analyses and
+   recommendations are recalled as *historical context*: flagged `may_be_outdated` after 90
+   days, and not citable as evidence. After the run, the summary, gaps and recommendations are
+   retained as `analysis_summary` / `recommendation` (provenance `ai_interpretation`).
+
+**Grounding: the model's output is checked, not trusted** (`app/intelligence/grounding.py`):
+- An extracted value needs a `supporting_quote`, found verbatim (case/space-insensitive,
+  at least 6 characters) in a cited excerpt *about the same subject*. Any number it states
+  must appear in that quote. Otherwise it is rejected and counted in
+  `stats.extraction.rejections`.
+- Unknown evidence or competitor aliases are dropped.
+- A gap or opportunity left with no valid evidence is relabelled `hypothesis`
+  (`evidence_backed: false`).
+- Values are stored with `verification: unverified`. Normalized scores exist only for
+  unambiguous units (ratings out of 5 or 10, percentages).
+
+**Priority** = 0.4 × Impact + 0.3 × Feasibility + 0.2 × Evidence Confidence + 0.1 × Strategic Fit.
+- Impact, feasibility and strategic fit are the model's 0–100 estimates, clamped, with their
+  reasoning stored in `scoring_weights`.
+- **Evidence confidence is computed, not asked for.** It is 100 × the mean confidence of the
+  cited evidence (including that of the linked gaps), × 0.75 if every item comes from one
+  source host, and 0 with no evidence. Unsupported ideas therefore rank lower.
+- `priority_score` is computed by the trigger `recommendations_priority` on insert and update.
+  Values supplied by clients are overwritten, and any missing factor gives NULL. The Python
+  `priority()` mirrors it, and the tests check that both agree.
+
+**Writes.** `authenticated` has no INSERT/UPDATE on `gap_analyses`,
+`competitor_snapshots` or `recommendations`: analysis output is written only by the backend
+through the service role. Members still read their own rows under RLS. A partial unique
+index allows one queued/running analysis per company (409). There is a daily cap per company
+(429). Runs left queued or running past `ANALYSIS_STALE_RUN_MINUTES` are marked failed at
+startup and before each new analysis.
+
+**Statuses.**
+- `failed`: no evidence, gap analysis failed, or an internal error.
+- `partially_completed`: an extraction call or the strategy step failed. Gaps are kept.
+- `completed`.
+
+`stats` records evidence counts, validation results, per-stage errors, LLM calls and tokens,
+and the memory outcome.
+
+**API** (`/api/v1`):
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `POST /companies/{id}/analyses` | analyst | start (202); `research_run_id` must belong to the company |
+| `GET /companies/{id}/analyses` | viewer | list |
+| `GET /analyses/{id}` | viewer | summary, comparisons, gaps, opportunities, memory context, stats |
+| `GET /companies/{id}/recommendations` | viewer | highest priority first; filter by `status`, `gap_analysis_id` |
+| `GET /recommendations/{id}` | viewer | one recommendation with its factors and evidence IDs |
+| `GET /companies/{id}/benchmarks` | viewer | latest snapshot per competitor × dimension × metric |
+
+Records of other companies return 404.
+
+**Testing.**
+- `tests/test_intelligence_units.py`: formula, confidence, normalization, and every grounding
+  rule. It also runs the OpenAI adapter on the real SDK over an `httpx2.MockTransport`,
+  checking the request shape (strict schema, `store: false`), error sanitising, refusals,
+  incomplete output and connection failure.
+- `tests/test_api_intelligence.py`: end to end with a scripted model that also tries to
+  fabricate. It covers:
+  - rejected fabrications,
+  - hypothesis downgrade,
+  - DB priority equal to the Python formula,
+  - benchmarks with unavailable cells,
+  - memory recall and retain,
+  - no other tenant's data in model inputs,
+  - each failure stage,
+  - 409/422/429/503,
+  - roles and 404 isolation,
+  - Data API write lock-down.
+
+A mutation check confirmed that disabling the quote check makes the suite fail. **No live
+model call was made here:** no OpenAI key is configured and `api.openai.com` is not reachable
+from this environment.
+
 ## Decisions pending (to verify against current docs before implementing)
 
-- **Rate limiting:** research has a database-backed daily cap per company. Per-user request
-  rate limiting for other expensive endpoints (analysis) is still open.
+- **Rate limiting:** research and analysis have database-backed daily caps per company. Per-user
+  request rate limiting is still open.
 - **Band AI Desktop:** a development-workflow tool for coordinating coding agents, not a
   runtime dependency. No programmatic integration is planned unless its documented
   capabilities call for one.

@@ -32,6 +32,13 @@ async def _recover_interrupted_runs(app: FastAPI, settings: Settings) -> None:
         )
         if count:
             logger.warning("research_runs_recovered", count=count)
+        from app.agents.analysis_agent import fail_stale_analyses
+
+        count = await fail_stale_analyses(
+            app.state.database, older_than_minutes=settings.analysis_stale_run_minutes
+        )
+        if count:
+            logger.warning("analyses_recovered", count=count)
     except Exception as exc:  # never block startup on this
         logger.warning("research_run_recovery_skipped", error_type=type(exc).__name__)
 
@@ -51,9 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.integration_status()[Integration.DATABASE]:
             await _recover_interrupted_runs(app, settings)
         yield
-        memory = getattr(app.state, "memory_provider", None)
-        if memory is not None:
-            await memory.close()
+        for name in ("memory_provider", "llm_provider"):
+            provider = getattr(app.state, name, None)
+            if provider is not None:
+                await provider.close()
         database = getattr(app.state, "database", None)
         if database is not None:
             await database.dispose()

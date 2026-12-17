@@ -1,4 +1,10 @@
 from app.db.models.base import Base
+from app.db.models.intelligence import (
+    CompetitorSnapshot,
+    GapAnalysis,
+    Recommendation,
+    RecommendationStatus,
+)
 from app.db.models.memory import MemoryEvent, MemoryOperation
 from app.db.models.onboarding import BusinessMetric, Competitor, CompetitorRelationship
 from app.db.models.research import (
@@ -12,6 +18,10 @@ from app.db.models.research import (
 from app.db.models.tenancy import Company, CompanyMember, MemberRole, Profile
 
 __all__ = [
+    "CompetitorSnapshot",
+    "GapAnalysis",
+    "Recommendation",
+    "RecommendationStatus",
     "MemoryEvent",
     "MemoryOperation",
     "Base",

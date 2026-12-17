@@ -17,3 +17,6 @@ firecrawl-py==4.62.0
 # Phase 5 — persistent memory
 hindsight-client==1.3.2
 aiohttp==3.14.5  # imported directly for Hindsight error types
+# Phase 6 — intelligence engine (Responses API, structured outputs)
+openai==3.72.0
+httpx2==2.18.1  # openai's HTTP client (also the TestClient transport)

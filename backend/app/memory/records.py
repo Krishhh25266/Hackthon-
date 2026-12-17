@@ -4,6 +4,7 @@ Labels keep the difference between kinds of knowledge visible after recall:
   * company_profile / user_note — supplied by the company's users
   * research_evidence — unverified excerpts from web sources, with their URL
   * research_run_summary — the system's own record of what research ran
+  * analysis_summary / recommendation — the AI's interpretation, never fact
 Nothing here adds facts that are not in the source rows.
 """
 
@@ -24,7 +25,16 @@ KIND_COMPANY_PROFILE = "company_profile"
 KIND_RESEARCH_EVIDENCE = "research_evidence"
 KIND_RESEARCH_RUN = "research_run_summary"
 KIND_USER_NOTE = "user_note"
-KINDS = (KIND_COMPANY_PROFILE, KIND_RESEARCH_EVIDENCE, KIND_RESEARCH_RUN, KIND_USER_NOTE)
+KIND_ANALYSIS_SUMMARY = "analysis_summary"
+KIND_RECOMMENDATION = "recommendation"
+KINDS = (
+    KIND_COMPANY_PROFILE,
+    KIND_RESEARCH_EVIDENCE,
+    KIND_RESEARCH_RUN,
+    KIND_USER_NOTE,
+    KIND_ANALYSIS_SUMMARY,
+    KIND_RECOMMENDATION,
+)
 
 # How each kind should be read once recalled.
 PROVENANCE = {
@@ -32,6 +42,8 @@ PROVENANCE = {
     KIND_USER_NOTE: "user_provided",
     KIND_RESEARCH_EVIDENCE: "unverified_research",
     KIND_RESEARCH_RUN: "system_record",
+    KIND_ANALYSIS_SUMMARY: "ai_interpretation",
+    KIND_RECOMMENDATION: "ai_interpretation",
 }
 
 
@@ -199,3 +211,52 @@ def note_item(
         timestamp=datetime.now(UTC),
         **base,
     )
+
+
+def analysis_items(
+    company_id: uuid.UUID,
+    analysis_id: uuid.UUID,
+    summary: str,
+    gaps: Sequence[dict[str, Any]],
+    recommendations: Sequence[dict[str, Any]],
+) -> list[MemoryItem]:
+    doc = f"analysis-{analysis_id}"
+    now = datetime.now(UTC)
+    gap_text = "; ".join(f"{g['title']} ({g['severity']}, {g['statement_type']})" for g in gaps)
+    base = _base(company_id, KIND_ANALYSIS_SUMMARY)
+    base["metadata"]["gap_analysis_id"] = str(analysis_id)
+    items = [
+        MemoryItem(
+            content=_clip(f"AI gap analysis {analysis_id}: {summary} Gaps: {gap_text or 'none'}."),
+            context="AI interpretation of research evidence; not a verified fact.",
+            timestamp=now,
+            document_id=doc,
+            **base,
+        )
+    ]
+    for r in recommendations:
+        base = _base(company_id, KIND_RECOMMENDATION)
+        base["metadata"].update(
+            {
+                "recommendation_id": str(r["id"]),
+                "gap_analysis_id": str(analysis_id),
+                "status": str(r.get("status", "proposed")),
+            }
+        )
+        prio = r.get("priority_score")
+        items.append(
+            MemoryItem(
+                content=_clip(
+                    f"AI recommendation ({r.get('status', 'proposed')}): {r['title']}. "
+                    f"{r['description']} Priority {prio if prio is not None else 'unscored'} "
+                    f"(impact {r['expected_impact']}, feasibility {r['feasibility']}, "
+                    f"evidence confidence {r['evidence_confidence']}, "
+                    f"strategic fit {r['strategic_fit']})."
+                ),
+                context="AI-generated recommendation; a proposal, not an outcome.",
+                timestamp=now,
+                document_id=doc,
+                **base,
+            )
+        )
+    return items

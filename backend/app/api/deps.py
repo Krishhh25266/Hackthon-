@@ -117,3 +117,23 @@ def build_memory_provider(settings: Settings):  # noqa: ANN201
     return HindsightMemoryProvider(
         settings.hindsight_base_url, key, timeout_seconds=settings.hindsight_timeout_seconds
     )
+
+
+def get_llm_provider(request: Request, settings: Settings = Depends(get_settings)):  # noqa: ANN201
+    """The structured-generation provider (OpenAI), built once per app; None when not
+    configured. There is deliberately no mock fallback."""
+    if not hasattr(request.app.state, "llm_provider"):
+        request.app.state.llm_provider = build_llm_provider(settings)
+    return request.app.state.llm_provider
+
+
+def build_llm_provider(settings: Settings):  # noqa: ANN201
+    if not (settings.openai_api_key and settings.openai_model):
+        return None
+    from app.integrations.openai_client import OpenAIProvider
+
+    return OpenAIProvider(
+        settings.openai_api_key.get_secret_value(),
+        settings.openai_model,
+        timeout_seconds=settings.analysis_llm_timeout_seconds,
+    )

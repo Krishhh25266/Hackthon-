@@ -9,17 +9,29 @@ from pydantic import Field
 from app.memory.records import KINDS
 from app.schemas.common import InputModel, OutputModel
 
-MemoryKind = Literal["company_profile", "research_evidence", "research_run_summary", "user_note"]
+MemoryKind = Literal[
+    "company_profile",
+    "research_evidence",
+    "research_run_summary",
+    "user_note",
+    "analysis_summary",
+    "recommendation",
+]
 assert set(MemoryKind.__args__) == set(KINDS)  # type: ignore[attr-defined]  # noqa: S101
 Provenance = Literal[
-    "user_provided", "unverified_research", "system_record", "memory_synthesis", "unknown"
+    "user_provided",
+    "unverified_research",
+    "system_record",
+    "ai_interpretation",
+    "memory_synthesis",
+    "unknown",
 ]
 Budget = Literal["low", "mid", "high"]
 
 
 class RecallRequest(InputModel):
     query: str = Field(min_length=2, max_length=1000)
-    kinds: list[MemoryKind] | None = Field(default=None, max_length=4)
+    kinds: list[MemoryKind] | None = Field(default=None, max_length=6)
     types: list[Literal["world", "experience", "observation"]] | None = Field(
         default=None, max_length=3
     )
@@ -29,7 +41,7 @@ class RecallRequest(InputModel):
 
 class ReflectRequest(InputModel):
     query: str = Field(min_length=2, max_length=1000)
-    kinds: list[MemoryKind] | None = Field(default=None, max_length=4)
+    kinds: list[MemoryKind] | None = Field(default=None, max_length=6)
     budget: Budget = "low"
 
 
@@ -45,7 +57,8 @@ class MemoryOut(OutputModel):
     kind: str | None
     provenance: Provenance = Field(
         description="How to read this memory: user_provided, unverified_research "
-        "(a source's claim, not a verified fact), system_record, or memory_synthesis "
+        "(a source's claim, not a verified fact), system_record, ai_interpretation "
+        "(an earlier AI analysis or recommendation), or memory_synthesis "
         "(consolidated by the memory service)."
     )
     source_url: str | None = None

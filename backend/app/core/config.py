@@ -96,6 +96,13 @@ class Settings(BaseSettings):
     research_timeout_seconds: int = Field(default=30, ge=5, le=120)
     research_stale_run_minutes: int = Field(default=30, ge=5, le=1440)
 
+    # --- Analysis (Phase 6) ---
+    analysis_max_runs_per_day: int = Field(default=5, ge=1, le=100)
+    analysis_max_evidence_items: int = Field(default=60, ge=5, le=300)
+    analysis_llm_timeout_seconds: int = Field(default=180, ge=10, le=900)
+    analysis_max_output_tokens: int = Field(default=8000, ge=1000, le=64000)
+    analysis_stale_run_minutes: int = Field(default=45, ge=5, le=1440)
+
     # --- Memory ---
     hindsight_base_url: str | None = None
     hindsight_api_key: SecretStr | None = None
