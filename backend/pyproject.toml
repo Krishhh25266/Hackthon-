@@ -1,0 +1,35 @@
+[project]
+name = "businessedge-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+addopts = "-ra"
+markers = ["db: needs a disposable Postgres (TEST_DATABASE_ADMIN_URL)"]
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["B008"]  # FastAPI Depends() in defaults
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+# SQLAlchemy's async layer runs ORM code inside greenlets, and TestClient runs the app
+# in a worker thread: both must be traced or covered code is reported as missed.
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+fail_under = 90
+skip_covered = true
+show_missing = true
