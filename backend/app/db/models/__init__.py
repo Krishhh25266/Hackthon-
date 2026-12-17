@@ -1,4 +1,11 @@
 from app.db.models.base import Base
+from app.db.models.execution import (
+    ActionStatus,
+    AttributionLevel,
+    BusinessAction,
+    Outcome,
+    RecommendationEvent,
+)
 from app.db.models.intelligence import (
     CompetitorSnapshot,
     GapAnalysis,
@@ -18,6 +25,11 @@ from app.db.models.research import (
 from app.db.models.tenancy import Company, CompanyMember, MemberRole, Profile
 
 __all__ = [
+    "ActionStatus",
+    "AttributionLevel",
+    "BusinessAction",
+    "Outcome",
+    "RecommendationEvent",
     "CompetitorSnapshot",
     "GapAnalysis",
     "Recommendation",

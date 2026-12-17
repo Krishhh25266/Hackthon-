@@ -5,6 +5,8 @@ Labels keep the difference between kinds of knowledge visible after recall:
   * research_evidence — unverified excerpts from web sources, with their URL
   * research_run_summary — the system's own record of what research ran
   * analysis_summary / recommendation — the AI's interpretation, never fact
+  * recommendation_decision / action_update / outcome — what the team decided, did and
+    measured (user-provided; outcomes keep their attribution level)
 Nothing here adds facts that are not in the source rows.
 """
 
@@ -27,6 +29,9 @@ KIND_RESEARCH_RUN = "research_run_summary"
 KIND_USER_NOTE = "user_note"
 KIND_ANALYSIS_SUMMARY = "analysis_summary"
 KIND_RECOMMENDATION = "recommendation"
+KIND_DECISION = "recommendation_decision"
+KIND_ACTION = "action_update"
+KIND_OUTCOME = "outcome"
 KINDS = (
     KIND_COMPANY_PROFILE,
     KIND_RESEARCH_EVIDENCE,
@@ -34,6 +39,9 @@ KINDS = (
     KIND_USER_NOTE,
     KIND_ANALYSIS_SUMMARY,
     KIND_RECOMMENDATION,
+    KIND_DECISION,
+    KIND_ACTION,
+    KIND_OUTCOME,
 )
 
 # How each kind should be read once recalled.
@@ -44,6 +52,9 @@ PROVENANCE = {
     KIND_RESEARCH_RUN: "system_record",
     KIND_ANALYSIS_SUMMARY: "ai_interpretation",
     KIND_RECOMMENDATION: "ai_interpretation",
+    KIND_DECISION: "user_provided",
+    KIND_ACTION: "user_provided",
+    KIND_OUTCOME: "user_provided",
 }
 
 
@@ -260,3 +271,110 @@ def analysis_items(
             )
         )
     return items
+
+
+# --- Execution feedback (Phase 7) -----------------------------------------------------------
+
+_ATTRIBUTION_TEXT = {
+    "unknown": "attribution unknown: not shown to be caused by the work",
+    "correlation": "correlated with the work; causation not established",
+    "demonstrated_causation": "the team reports a demonstrated causal link",
+}
+
+
+def decision_item(
+    company_id: uuid.UUID,
+    recommendation: Any,
+    from_status: str,
+    to_status: str,
+    note: str | None,
+) -> MemoryItem:
+    base = _base(company_id, KIND_DECISION, [f"recommendation:{recommendation.id}"])
+    base["metadata"].update(
+        {
+            "recommendation_id": str(recommendation.id),
+            "from_status": from_status,
+            "to_status": to_status,
+        }
+    )
+    return MemoryItem(
+        content=_clip(
+            f'The team moved recommendation "{recommendation.title}" from {from_status} '
+            f"to {to_status}." + (f" Reason given: {note}" if note else " No reason given.")
+        ),
+        context="Decision recorded by the company's team (user-provided).",
+        timestamp=datetime.now(UTC),
+        document_id=f"recommendation-{recommendation.id}",
+        **base,
+    )
+
+
+def action_item(company_id: uuid.UUID, action: Any, recommendation_title: str) -> MemoryItem:
+    base = _base(company_id, KIND_ACTION, [f"recommendation:{action.recommendation_id}"])
+    base["metadata"].update(
+        {
+            "action_id": str(action.id),
+            "recommendation_id": str(action.recommendation_id),
+            "status": str(action.status),
+        }
+    )
+    parts = [
+        f'Action "{action.title}" for recommendation "{recommendation_title}" is now '
+        f"{action.status}."
+    ]
+    if action.start_date:
+        parts.append(f"Started {action.start_date}.")
+    if action.actual_completion_date:
+        parts.append(f"Completed {action.actual_completion_date}.")
+    if action.expected_outcome:
+        parts.append(f"Expected outcome: {action.expected_outcome}")
+    if action.actual_outcome:
+        parts.append(f"Reported outcome: {action.actual_outcome}")
+    return MemoryItem(
+        content=_clip(" ".join(parts)),
+        context="Execution update recorded by the company's team (user-provided).",
+        timestamp=datetime.now(UTC),
+        document_id=f"action-{action.id}",
+        **base,
+    )
+
+
+def outcome_item(
+    company_id: uuid.UUID,
+    outcome: Any,
+    recommendation_title: str | None,
+    action_title: str | None,
+) -> MemoryItem:
+    extra = [f"recommendation:{outcome.recommendation_id}"] if outcome.recommendation_id else []
+    base = _base(company_id, KIND_OUTCOME, extra)
+    base["metadata"].update(
+        {
+            "outcome_id": str(outcome.id),
+            "recommendation_id": str(outcome.recommendation_id or ""),
+            "action_id": str(outcome.action_id or ""),
+            "attribution": str(outcome.attribution),
+        }
+    )
+    unit = f" {outcome.unit}" if outcome.unit else ""
+    about = (f' after action "{action_title}"' if action_title else "") + (
+        f' for recommendation "{recommendation_title}"' if recommendation_title else ""
+    )
+    baseline = (
+        f"baseline {outcome.baseline_value}{unit} ({outcome.baseline_period_start} to "
+        f"{outcome.baseline_period_end}), "
+        if outcome.baseline_value is not None
+        else "no baseline recorded, "
+    )
+    attribution = _ATTRIBUTION_TEXT.get(str(outcome.attribution), "attribution unknown")
+    text = (
+        f"Measured outcome{about}: {outcome.metric_name} was {outcome.observed_value}{unit} "
+        f"from {outcome.period_start} to {outcome.period_end}; {baseline}source: "
+        f"{outcome.source}; {attribution}." + (f" Notes: {outcome.notes}" if outcome.notes else "")
+    )
+    return MemoryItem(
+        content=_clip(text),
+        context="Measurement reported by the company's team (user-provided).",
+        timestamp=datetime.now(UTC),
+        document_id=f"outcome-{outcome.id}",
+        **base,
+    )

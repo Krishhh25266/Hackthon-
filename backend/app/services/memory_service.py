@@ -14,7 +14,7 @@ from app.core.config import Settings
 from app.core.exceptions import ConfigurationError
 from app.db.database import Database
 from app.db.models import Company, Competitor, MemoryEvent, MemoryOperation
-from app.integrations.memory.types import MemoryHit, MemoryProvider
+from app.integrations.memory.types import MemoryHit, MemoryItem, MemoryProvider
 from app.memory.banks import bank_id_for, kind_of
 from app.memory.gateway import CompanyMemory
 from app.memory.records import (
@@ -196,3 +196,28 @@ async def delete_company_memory(provider: MemoryProvider, bank_id: str) -> None:
         logger.info("memory_bank_deleted")
     except Exception as exc:
         logger.error("memory_bank_delete_failed", error_type=type(exc).__name__)
+
+
+async def retain_execution_memory(
+    db: Database,
+    provider: MemoryProvider,
+    settings: Settings,
+    company_id: uuid.UUID,
+    items: list[MemoryItem],
+    *,
+    category: str,
+    entity_type: str,
+    entity_id: uuid.UUID,
+) -> None:
+    """After a decision, action update or outcome is committed: remember it. Best effort;
+    failures are audited by CompanyMemory and never undo the recorded change."""
+    try:
+        memory = await CompanyMemory.open(db, provider, settings, company_id)
+        await memory.retain(items, category=category, entity_type=entity_type, entity_id=entity_id)
+    except Exception as exc:
+        logger.warning(
+            "execution_memory_failed",
+            company_id=str(company_id),
+            entity_type=entity_type,
+            error_type=type(exc).__name__,
+        )

@@ -16,6 +16,9 @@ MemoryKind = Literal[
     "user_note",
     "analysis_summary",
     "recommendation",
+    "recommendation_decision",
+    "action_update",
+    "outcome",
 ]
 assert set(MemoryKind.__args__) == set(KINDS)  # type: ignore[attr-defined]  # noqa: S101
 Provenance = Literal[
@@ -31,7 +34,7 @@ Budget = Literal["low", "mid", "high"]
 
 class RecallRequest(InputModel):
     query: str = Field(min_length=2, max_length=1000)
-    kinds: list[MemoryKind] | None = Field(default=None, max_length=6)
+    kinds: list[MemoryKind] | None = Field(default=None, max_length=9)
     types: list[Literal["world", "experience", "observation"]] | None = Field(
         default=None, max_length=3
     )
@@ -41,7 +44,7 @@ class RecallRequest(InputModel):
 
 class ReflectRequest(InputModel):
     query: str = Field(min_length=2, max_length=1000)
-    kinds: list[MemoryKind] | None = Field(default=None, max_length=6)
+    kinds: list[MemoryKind] | None = Field(default=None, max_length=9)
     budget: Budget = "low"
 
 

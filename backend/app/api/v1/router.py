@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     companies,
     competitors,
+    execution,
     intelligence,
     me,
     members,
@@ -16,5 +17,15 @@ from app.api.v1 import (
 )
 
 api_router = APIRouter()
-for module in (me, companies, members, competitors, metrics, research, memory, intelligence):
+for module in (
+    me,
+    companies,
+    members,
+    competitors,
+    metrics,
+    research,
+    memory,
+    intelligence,
+    execution,
+):
     api_router.include_router(module.router)

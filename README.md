@@ -18,6 +18,7 @@ backend/            FastAPI service (Python 3.12+)
     agents/         research and analysis orchestration (background jobs)
     integrations/   provider clients: Tavily, Firecrawl, Hindsight, OpenAI
     intelligence/   structured-output schemas, prompts, grounding validators, priority scoring
+    execution/      recommendation and action lifecycle rules, outcome arithmetic
     memory/         per-company memory: bank naming, records, isolation gateway
   tests/
 supabase/migrations SQL migrations incl. RLS policies (Phase 2)

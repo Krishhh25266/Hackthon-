@@ -8,6 +8,9 @@ Reliability and honesty rules:
     a failed gap analysis does (failed); a failed strategy step keeps the gaps
     (partially_completed, no recommendations)
   * historical memory is context only, labelled, and never cited as evidence
+  * the team's own record of earlier recommendations (status, decisions, actions,
+    measured outcomes with their attribution) is given to the strategy step, so it
+    builds on what was done instead of repeating rejected ideas
   * memory problems are reported in stats and never change the analysis outcome
 """
 
@@ -24,13 +27,16 @@ from sqlalchemy import insert, select, update
 from app.core.config import Settings
 from app.db.database import Database
 from app.db.models import (
+    BusinessAction,
     BusinessMetric,
     Company,
     Competitor,
     CompetitorSnapshot,
     Evidence,
     GapAnalysis,
+    Outcome,
     Recommendation,
+    RecommendationEvent,
     RunStatus,
 )
 from app.integrations.llm.types import LLMError, LLMProvider, LLMResult, T
@@ -52,8 +58,11 @@ from app.intelligence.scoring import PRIORITY_WEIGHTS, SINGLE_SOURCE_FACTOR
 from app.memory.banks import kind_of
 from app.memory.gateway import CompanyMemory
 from app.memory.records import (
+    KIND_ACTION,
     KIND_ANALYSIS_SUMMARY,
     KIND_COMPANY_PROFILE,
+    KIND_DECISION,
+    KIND_OUTCOME,
     KIND_RECOMMENDATION,
     KIND_RESEARCH_RUN,
     KIND_USER_NOTE,
@@ -69,7 +78,11 @@ MEMORY_KINDS = [
     KIND_RESEARCH_RUN,
     KIND_ANALYSIS_SUMMARY,
     KIND_RECOMMENDATION,
+    KIND_DECISION,
+    KIND_ACTION,
+    KIND_OUTCOME,
 ]
+PREVIOUS_RECOMMENDATIONS = 30
 OUTDATED_AFTER_DAYS = 90
 EXTRACTION_CONCURRENCY = 3
 
@@ -260,12 +273,14 @@ class AnalysisAgent:
         # 3. Strategy + priority.
         recommendations: list[dict[str, Any]] = []
         strategy_error = None
+        previous = await self._previous_recommendations(company_id, analysis_id)
+        stats["previous_recommendations"] = len(previous)
         if gaps.gaps or gaps.opportunities:
             try:
                 strat = await self._generate(
                     s.StrategyOutput,
                     prompts.strategy_instructions(company.name, max_recs),
-                    self._strategy_doc(company, metrics, pack, gaps, memory_items),
+                    self._strategy_doc(company, metrics, pack, gaps, memory_items, previous),
                 )
                 drafts = validate_strategy(strat.parsed, pack, gaps, limit=max_recs)
                 recommendations = await self._save_recommendations(company_id, analysis_id, drafts)
@@ -441,7 +456,9 @@ class AnalysisAgent:
             historical_memory=memory_items,
         )
 
-    def _strategy_doc(self, company, metrics, pack, gaps: ValidGapAnalysis, memory_items) -> str:  # noqa: ANN001
+    def _strategy_doc(
+        self, company, metrics, pack, gaps: ValidGapAnalysis, memory_items, previous
+    ) -> str:  # noqa: ANN001, E501
         alias = {e.id: e.alias for e in pack.evidence.values()}
 
         def aliases(ids: list[str]) -> list[str]:
@@ -462,9 +479,94 @@ class AnalysisAgent:
                 {**o, "evidence_ids": aliases(o["evidence_ids"])} for o in gaps.opportunities
             ],
             analysis_summary=gaps.summary,
+            previous_recommendations=previous,
             evidence=self._evidence_doc(pack),
             historical_memory=memory_items,
         )
+
+    async def _previous_recommendations(
+        self, company_id: uuid.UUID, analysis_id: uuid.UUID
+    ) -> list[dict[str, Any]]:
+        """The team's record of earlier recommendations: what was decided (with the
+        latest note), what was done and what was measured. From the database, so it is
+        exact and available even without memory."""
+        async with self._db.service_session() as sess:
+            recs = (
+                await sess.scalars(
+                    select(Recommendation)
+                    .where(
+                        Recommendation.company_id == company_id,
+                        Recommendation.gap_analysis_id.is_distinct_from(analysis_id),
+                    )
+                    .order_by(Recommendation.updated_at.desc(), Recommendation.id)
+                    .limit(PREVIOUS_RECOMMENDATIONS)
+                )
+            ).all()
+            ids = [r.id for r in recs]
+            if not ids:
+                return []
+            events = (
+                await sess.scalars(
+                    select(RecommendationEvent)
+                    .where(
+                        RecommendationEvent.company_id == company_id,
+                        RecommendationEvent.recommendation_id.in_(ids),
+                        RecommendationEvent.actor_kind == "user",
+                    )
+                    .order_by(RecommendationEvent.created_at)
+                )
+            ).all()
+            actions = (
+                await sess.scalars(
+                    select(BusinessAction).where(
+                        BusinessAction.company_id == company_id,
+                        BusinessAction.recommendation_id.in_(ids),
+                    )
+                )
+            ).all()
+            outcomes = (
+                await sess.scalars(
+                    select(Outcome)
+                    .where(Outcome.company_id == company_id, Outcome.recommendation_id.in_(ids))
+                    .order_by(Outcome.period_end.desc())
+                )
+            ).all()
+        last_note = {e.recommendation_id: e.note for e in events if e.note}
+        doc = []
+        for r in recs:
+            acts = [a for a in actions if a.recommendation_id == r.id]
+            outs = [o for o in outcomes if o.recommendation_id == r.id][:5]
+            doc.append(
+                {
+                    "title": r.title,
+                    "status": r.status.value,
+                    "source": r.source,
+                    "decision_note": last_note.get(r.id),
+                    "actions": [
+                        {
+                            "title": a.title,
+                            "status": a.status.value,
+                            "reported_outcome": a.actual_outcome,
+                        }
+                        for a in acts[:10]
+                    ],
+                    "measured_outcomes": [
+                        {
+                            "metric": o.metric_name,
+                            "unit": o.unit,
+                            "baseline": None
+                            if o.baseline_value is None
+                            else float(o.baseline_value),
+                            "observed": float(o.observed_value),
+                            "period": f"{o.period_start}..{o.period_end}",
+                            "attribution": o.attribution.value,
+                            "source": o.source,
+                        }
+                        for o in outs
+                    ],
+                }
+            )
+        return doc
 
     # --- Memory -------------------------------------------------------------------------
 

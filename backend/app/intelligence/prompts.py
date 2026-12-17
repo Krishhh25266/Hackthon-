@@ -78,8 +78,15 @@ opportunities, consistent with the company's strategic goals.
   targets presented as facts — phrase targets as proposals).
 - expected_impact, feasibility, strategic_fit: integers 0–100 with one-sentence reasoning
   each. These are your estimates and are labelled as such.
-- Do not repeat a recommendation that historical memory shows was already rejected unless
-  the current evidence gives a new reason; say so in the rationale."""
+- "previous_recommendations" is the team's own record (from the database, not memory) of
+  earlier recommendations: their status, decision notes, actions and measured outcomes.
+  Do not repeat one that was rejected unless the current evidence answers the stated
+  reason; say so in the rationale. Do not re-propose work that is already accepted,
+  planned or in progress; build on it instead.
+- Outcomes are user-reported measurements. Unless attribution is
+  "demonstrated_causation", do not claim the earlier work caused the change; a change
+  after an action is at most a correlation.
+- Do the same for anything historical memory shows was rejected."""
 
 
 def analysis_input(**sections: Any) -> str:

@@ -8,7 +8,7 @@
 | 4 | Research: provider interfaces, Tavily + Firecrawl, research runs, evidence with provenance | ✅ done (fake providers in tests; no live API calls yet) |
 | 5 | Hindsight: per-company banks, retain / recall / reflect, wired into workflows | ✅ done (tested against a protocol-level fake; not yet against a live Hindsight server) |
 | 6 | Intelligence: benchmarking, gap analysis, strategy generation, priority scoring | ✅ done (scripted model in tests; no live OpenAI call yet) |
-| 7 | Execution + outcomes: lifecycle, actions, outcomes, memory feedback loop | |
+| 7 | Execution + outcomes: lifecycle, actions, outcomes, memory feedback loop | ✅ done |
 | 8 | Quality + deployment: coverage, auth tests, deployment docs and config | |
 
 ## Phase 2: remaining steps on the real project
@@ -40,7 +40,7 @@
 - [ ] Use a distinct `HINDSIGHT_BANK_PREFIX` per environment.
 - [x] Phase 6: recall memory as context for analysis (flagged `may_be_outdated` after 90 days,
       never citable as evidence).
-- [ ] Phase 7: retain recommendations, actions and outcomes (decisions, results, lessons).
+- [x] Phase 7: retain decisions, action updates and outcomes.
 
 ## Phase 6 follow-ups
 
@@ -48,6 +48,16 @@
       in the deployment environment), set `OPENAI_MODEL` to a current model with Structured
       Outputs, then review extraction rejections, gap quality and scores on real research.
 - [ ] Apply `20261217100000_intelligence_engine.sql` to the Supabase project.
-- [ ] Phase 7: re-grant column-level `UPDATE (status)` on `recommendations` (or route status
-      changes through the backend) for the execution lifecycle.
+- [x] Phase 7: column-level `UPDATE (status)` on `recommendations`, guarded by transition
+      and history triggers.
 - [ ] Move analysis to a worker queue alongside research if runs outgrow background tasks.
+
+## Phase 7 follow-ups
+
+- [ ] Apply `20261217120000_execution_outcomes.sql` to the Supabase project, then run the
+      Security Advisor. If it flags the `SECURITY DEFINER` history trigger function, that is
+      intended: it only writes history and, as a trigger function in `private`, is not callable as an RPC.
+- [ ] Manual recommendations (`source = 'manual'`) created by users: needs an insert path
+      that leaves the score factors to the backend.
+- [ ] Notifications or reminders for overdue actions (needs a scheduler; see `monitoring_jobs`).
+- [ ] Metric definitions shared across outcomes, so the same metric is measured the same way.

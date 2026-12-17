@@ -396,6 +396,116 @@ A mutation check confirmed that disabling the quote check makes the suite fail. 
 model call was made here:** no OpenAI key is configured and `api.openai.com` is not reachable
 from this environment.
 
+## Phase 7: execution and outcomes (implemented)
+
+**Recommendation lifecycle.**
+- **Transitions** (`app/execution/lifecycle.py`, mirrored by
+  `private.recommendation_transition_allowed`):
+  - proposed → accepted | rejected
+  - accepted → planned | in_progress | paused | rejected
+  - planned → in_progress | paused | rejected
+  - in_progress → completed | paused
+  - paused → planned | in_progress | rejected
+  - rejected → proposed (reopen)
+  - completed is final.
+- **Enforced twice.** The backend checks first (409, listing the allowed targets), and a
+  `BEFORE UPDATE` trigger rejects any other change, including through the Data API.
+- **Rules:**
+  - rejecting needs a note (422);
+  - completing or rejecting is refused while actions are open (409).
+- **History.** Every status change is written to `recommendation_events` by an
+  `AFTER UPDATE` trigger. It records the actor (`auth.uid()`), actor kind (user or system)
+  and the note, which the backend passes as a transaction-local setting.
+  - The trigger is `SECURITY DEFINER` only to write that row. Users have SELECT only on
+    the table, so history can be neither skipped nor forged.
+  - Analysts get column-level `UPDATE (status)` on `recommendations`; every other column
+    stays backend-only.
+- **Automatic moves** (recorded as `system`):
+  - accepted → planned when the first action is added;
+  - accepted or planned → in_progress when an action starts.
+
+**Business actions.**
+- **Transitions:**
+  - planned → in_progress | blocked | cancelled
+  - in_progress → completed | blocked | cancelled
+  - blocked → planned | in_progress | cancelled
+  - cancelled → planned
+  - completed is final.
+- **When they can be added and started.** Actions can be added only to accepted, planned,
+  in-progress or paused recommendations. They can be started or re-planned only while the
+  recommendation is accepted, planned or in progress.
+- **Validation:**
+  - the owner must be a company member;
+  - dates must be ordered;
+  - `actual_completion_date` exists only on completed actions (defaults to today) and is
+    never in the future;
+  - starting sets `start_date` if missing.
+- **Fixed after creation.** The company and recommendation are fixed (column grants), and
+  the transitions and date rules are also database constraints and triggers.
+- **Overdue** means open and past the target date.
+
+**Outcomes (measurements, not conclusions).**
+- **Immutable values.** A recorded value cannot be edited; only `attribution` and `notes`
+  can change (column grants). Errors are deleted by an admin and recorded again.
+- **`recorded_by`** is set by the database to the inserting user.
+- **Validation:**
+  - periods are ordered and do not end in the future;
+  - a baseline needs its own period, ending before the measured period starts;
+  - an outcome linked to an action cannot end before the action started;
+  - links must belong to the company, and an action implies its recommendation.
+- **Attribution** defaults to `unknown`. `correlation` and `demonstrated_causation` need
+  at least 20 characters of notes explaining the basis (validation plus a check
+  constraint).
+- **Change.** Responses include `change`: absolute, percent and direction. This is
+  arithmetic only. Whether a change is good depends on the metric, and it is not evidence
+  of cause.
+
+**Feedback loop.**
+1. *Memory:* user decisions (`recommendation_decision`), finished, blocked or cancelled
+   actions (`action_update`) and outcomes (`outcome`, with their attribution in words) are
+   retained after commit, labelled `user_provided`. A memory failure never undoes the
+   recorded change. Analysis recall includes these kinds.
+2. *Database:* each strategy step receives `previous_recommendations` straight from the
+   tables, so it works without memory. It covers the last 30 recommendations with status,
+   latest decision note, actions and measured outcomes. The prompt says:
+   - don't repeat a rejected idea unless new evidence answers the stated reason;
+   - don't re-propose work already under way;
+   - don't claim causation unless the attribution is `demonstrated_causation`.
+
+**API** (`/api/v1`):
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `PATCH /recommendations/{id}` | analyst | change status (`{status, note}`) |
+| `GET /recommendations/{id}/history` | viewer | status changes, oldest first |
+| `POST /recommendations/{id}/actions` | analyst | plan an action (201) |
+| `GET /companies/{id}/actions` | viewer | filter by `status`, `recommendation_id`, `overdue` |
+| `GET` / `PATCH` / `DELETE /actions/{id}` | viewer / analyst / admin | read, update, delete |
+| `POST /companies/{id}/outcomes` | analyst | record a measurement (201) |
+| `GET /companies/{id}/outcomes` | viewer | filter by `recommendation_id`, `action_id` |
+| `GET` / `PATCH` / `DELETE /outcomes/{id}` | viewer / analyst / admin | read, revise attribution and notes, delete |
+| `GET /companies/{id}/execution-summary` | viewer | counts by status, overdue actions, outcomes by attribution, completed recommendations with no outcome yet |
+
+**Testing.**
+- `tests/test_execution_units.py`: rules, arithmetic, input validation, memory labels.
+- `tests/test_api_execution.py`, end to end:
+  - lifecycle with history and actors;
+  - automatic moves;
+  - open-action guards;
+  - paused recommendations;
+  - dates and overdue;
+  - outcome validation, immutability and attribution;
+  - roles and 404 isolation;
+  - memory retain and outage;
+  - feedback into the next analysis.
+- Data API tests run as `authenticated`:
+  - invalid transitions blocked;
+  - direct changes still recorded;
+  - forged history, protected columns and edits to values all refused;
+  - nothing visible to other tenants;
+  - the SQL and Python rule tables compared pair by pair.
+- Mutation checks: removing the open-action guard or the history trigger makes the
+  suite fail.
+
 ## Decisions pending (to verify against current docs before implementing)
 
 - **Rate limiting:** research and analysis have database-backed daily caps per company. Per-user
