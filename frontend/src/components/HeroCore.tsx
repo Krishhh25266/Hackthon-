@@ -1,6 +1,6 @@
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Float, RoundedBox, Sparkles, Text } from '@react-three/drei'
-import { useRef } from 'react'
+import { Suspense, useRef } from 'react'
 import type { Group } from 'three'
 import coreConcept from '../assets/business-core-concept.webp'
 
@@ -32,4 +32,4 @@ function Card({position, type}:{position:[number,number,number],type:string}) {
     {type==='line' && <mesh rotation={[0,0,-.48]} position={[0,0,.09]}><boxGeometry args={[.65,.07,.05]}/><meshBasicMaterial color="#245BFF"/></mesh>}
   </group>
 }
-export default function HeroCore(){ return <div className="hero-core" aria-label="Interactive 3D business intelligence visualization"><Canvas camera={{position:[0,0,8],fov:42}} dpr={[1,1.5]}><ambientLight intensity={1.5}/><pointLight position={[3,3,4]} intensity={12} color="#79a6ff"/><pointLight position={[-4,-2,2]} intensity={5} color="#a899ff"/><Core/><Sparkles count={42} scale={7} size={1.8} speed={.25} color="#80a8ff"/></Canvas><img src={coreConcept} alt="" aria-hidden="true" /></div> }
+export default function HeroCore(){ return <div className="hero-core" aria-label="Interactive 3D business intelligence visualization"><Canvas camera={{position:[0,0,8],fov:42}} dpr={[1,1.5]}><ambientLight intensity={1.5}/><pointLight position={[3,3,4]} intensity={12} color="#79a6ff"/><pointLight position={[-4,-2,2]} intensity={5} color="#a899ff"/><Suspense fallback={null}><Core/></Suspense><Sparkles count={42} scale={7} size={1.8} speed={.25} color="#80a8ff"/></Canvas><img src={coreConcept} alt="" aria-hidden="true" /></div> }
