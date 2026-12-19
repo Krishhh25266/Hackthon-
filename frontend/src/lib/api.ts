@@ -28,6 +28,20 @@ export interface Evidence {
   publication_date: string | null; collected_at: string; confidence: string | number; verification_status: string
 }
 
+export interface Competitor {
+  id: string; company_id: string; name: string; website: string | null; industry: string | null
+  description: string | null; relationship_type: string; created_at: string
+}
+
+export const RELATIONSHIPS: { value: string; label: string }[] = [
+  { value: 'direct', label: 'Direct competitor' },
+  { value: 'indirect', label: 'Indirect competitor' },
+  { value: 'substitute', label: 'Substitute' },
+  { value: 'market_leader', label: 'Market leader' },
+  { value: 'aspirational_benchmark', label: 'Aspirational benchmark' },
+  { value: 'platform_ecosystem', label: 'Platform / ecosystem' },
+]
+
 export interface Memory {
   id: string | null; text: string; provenance: string; source_url: string | null; mentioned_at: string | null
 }
@@ -76,6 +90,11 @@ export const api = {
   getCompany: (id: string) => request<Company>('GET', `/companies/${id}`),
   createCompany: (body: { name: string; industry: string; website?: string }) =>
     request<Company>('POST', '/companies', body),
+  listCompetitors: (companyId: string) =>
+    request<Page<Competitor>>('GET', `/companies/${companyId}/competitors?limit=100`),
+  addCompetitor: (companyId: string, body: { name: string; website?: string; relationship_type: string }) =>
+    request<Competitor>('POST', `/companies/${companyId}/competitors`, body),
+  deleteCompetitor: (competitorId: string) => request<void>('DELETE', `/competitors/${competitorId}`),
   startResearch: (companyId: string, categories?: string[]) =>
     request<ResearchRun>('POST', `/companies/${companyId}/research`, {
       include_own_company: true,

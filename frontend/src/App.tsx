@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
-import { AlertTriangle, ArrowRight, Bell, BookOpen, Bot, BriefcaseBusiness, Building2, Check, ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileText, Layers3, LineChart, Loader2, LogOut, Menu, Plus, RefreshCw, Search, Settings, Share2, Sparkles, UsersRound, X, Zap } from 'lucide-react'
-import HeroCore from './components/HeroCore'
+import { AlertTriangle, ArrowRight, Trash2, Bot, BriefcaseBusiness, Building2, Check, ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileText, Layers3, LineChart, Loader2, LogOut, Menu, Plus, RefreshCw, Search, Settings, Share2, Sparkles, UsersRound, X, Zap } from 'lucide-react'
 import AuthModal from './components/AuthModal'
+const HeroCore = lazy(() => import('./components/HeroCore'))
 import { AuthProvider, displayName, initials, useAuth } from './lib/auth'
 import { authConfigured } from './lib/supabase'
-import { api, ApiError, API_URL, CATEGORIES, categoryLabel, TERMINAL, timeAgo, type Company, type Evidence, type Memory, type ResearchRun } from './lib/api'
+import { api, ApiError, API_URL, CATEGORIES, categoryLabel, TERMINAL, timeAgo, type Company, type Competitor, type Evidence, type Memory, type ResearchRun, RELATIONSHIPS } from './lib/api'
 
 type Page = 'landing'|'Dashboard'|'AI Research'|'Company Intelligence'|'Competitor Analysis'|'Market Research'|'Research History'|'Saved Reports'|'Settings'
 type Go = (p: Page, companyId?: string) => void
-const nav = [{name:'Dashboard',icon:Layers3},{name:'AI Research',icon:Sparkles},{name:'Company Intelligence',icon:Building2},{name:'Competitor Analysis',icon:UsersRound},{name:'Market Research',icon:LineChart},{name:'Research History',icon:Clock3},{name:'Saved Reports',icon:BookOpen}]
+const nav = [{name:'Dashboard',icon:Layers3},{name:'AI Research',icon:Sparkles},{name:'Company Intelligence',icon:Building2},{name:'Competitor Analysis',icon:UsersRound},{name:'Research History',icon:Clock3}]
 const errorText = (e: unknown) => e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Something went wrong.'
 
 function Logo(){return <div className="brand"><span className="brand-mark">B</span><span>BusinessEdge AI</span></div>}
@@ -44,13 +44,14 @@ function useWorkspace(){
 
 function Sidebar({page,go,mobileOpen,setMobileOpen}:{page:Page,go:Go,mobileOpen:boolean,setMobileOpen:(x:boolean)=>void}){return <aside className={'sidebar '+(mobileOpen?'open':'')}><div className="side-top"><Logo/><button aria-label="Close navigation" className="side-close" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><nav>{nav.map(({name,icon:Icon})=><button key={name} className={page===name?'nav-active':''} onClick={()=>{go(name as Page);setMobileOpen(false)}}><Icon size={15}/>{name}</button>)}</nav><div className="side-bottom"><button onClick={()=>go('Settings')}><Settings size={15}/>Settings</button><div className="plan"><span className="plan-icon"><Zap size={14}/></span><div><b>Hindsight memory</b><small>Connected per company</small></div></div></div></aside>}
 
-function Topbar({toggleMenu,go}:{toggleMenu:()=>void,go:Go}){
+function Topbar({toggleMenu,go,search,onSearch}:{toggleMenu:()=>void,go:Go,search:string,onSearch:(q:string)=>void}){
   const {session,signOut}=useAuth()
   const [open,setOpen]=useState(false)
-  const [q,setQ]=useState('')
+  const [q,setQ]=useState(search)
+  useEffect(()=>setQ(search),[search])
   return <header className="topbar"><button className="mobile-menu" aria-label="Open menu" onClick={toggleMenu}><Menu size={20}/></button>
-    <form className="global-search" onSubmit={e=>{e.preventDefault();go('AI Research')}}><Search size={16}/><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search companies, reports or insights..."/></form>
-    <div className="header-actions"><button aria-label="Notifications"><Bell size={17}/></button><button aria-label="Help"><CircleHelp size={17}/></button>
+    <form className="global-search" role="search" onSubmit={e=>{e.preventDefault();onSearch(q.trim());go('Company Intelligence','')}}><Search size={16}/><input aria-label="Search companies" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search your companies..."/></form>
+    <div className="header-actions"><a aria-label="Help and docs" title="Help and docs" href="https://github.com/Krishhh25266/Hackthon-#readme" target="_blank" rel="noreferrer"><CircleHelp size={17}/></a>
       <div className="avatar-wrap"><button className="avatar" aria-label="Account" onClick={()=>setOpen(!open)}>{initials(session)}</button>
         {open&&<div className="account-menu"><small>{session?.user.email}</small><button onClick={async()=>{setOpen(false);await signOut()}}><LogOut size={14}/>Sign out</button></div>}
       </div></div></header>
@@ -127,6 +128,7 @@ function Research({go}:{go:Go}){
     <form className="research-card" onSubmit={start}><div className="tabs">{['Company Research','Market Research','Custom Query'].map(t=><button type="button" key={t} className={tab===t?'selected':''} onClick={()=>setTab(t)}>{t}</button>)}</div>
       {tab!=='Company Research'?<div className="notice">{tab} isn't available in the backend yet. Use Company Research.</div>:<>
       <div className="research-input"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Enter company name or website (e.g., Apple, https://apple.com)"/><Search size={20}/></div>
+      {!query.trim()&&existing.length>0&&<div className="quick-picks"><span>Your companies:</span>{existing.slice(0,6).map(c=><button type="button" key={c.id} onClick={()=>setQuery(c.name)}>{c.name}</button>)}</div>}
       {query.trim()&&(match?<p className="hint">Using <b>{match.name}</b> from your workspace.</p>:<div className="research-input small"><input value={industry} onChange={e=>setIndustry(e.target.value)} placeholder="Industry (required for a new company), e.g. Consumer Electronics"/></div>)}
       <div className="chips">{CATEGORIES.map(c=><button type="button" key={c.value} className={cats.includes(c.value)?'on':''} onClick={()=>setCats(cats.includes(c.value)?cats.filter(x=>x!==c.value):[...cats,c.value])}>{c.label}</button>)}</div>
       <p className="hint">{cats.length?`${cats.length} focus area${cats.length>1?'s':''} selected.`:'No focus selected: the backend picks categories for this industry.'}</p></>}
@@ -140,11 +142,13 @@ function Research({go}:{go:Go}){
       {finished&&<button className="primary-btn" onClick={()=>go('Company Intelligence',company.id)}>View intelligence <ArrowRight size={16}/></button>}</motion.div>}</AnimatePresence></main>
 }
 
-function CompanyPicker({go}:{go:Go}){
-  const {companies,loading,error,reload}=useWorkspace()
+function CompanyPicker({go,filter,clearFilter}:{go:Go,filter:string,clearFilter:()=>void}){
+  const {companies:all,loading,error,reload}=useWorkspace()
+  const companies=filter?all.filter(c=>(c.name+' '+c.industry+' '+(c.website??'')).toLowerCase().includes(filter.toLowerCase())):all
   return <main className="page intel-page"><div className="section-title"><h1>Company Intelligence</h1><p>Pick a company to see its research, sources and memory.</p></div>
+    {filter&&<p className="hint filter-note">Showing companies matching “{filter}” · <button onClick={clearFilter}>Clear</button></p>}
     {error&&<ErrorNote error={error} onRetry={reload}/>}
-    {loading?<p className="empty-line">Loading…</p>:companies.length===0?<div className="placeholder"><span className="empty-icon"><Building2 size={28}/></span><h1>No companies yet</h1><p>Start a research run to add one.</p><PrimaryButton onClick={()=>go('AI Research')}>Start Research</PrimaryButton></div>:
+    {loading?<p className="empty-line">Loading…</p>:companies.length===0&&filter?<p className="empty-line">No companies match “{filter}”.</p>:companies.length===0?<div className="placeholder"><span className="empty-icon"><Building2 size={28}/></span><h1>No companies yet</h1><p>Start a research run to add one.</p><PrimaryButton onClick={()=>go('AI Research')}>Start Research</PrimaryButton></div>:
     <div className="panel">{companies.map(c=><button className="company-row" key={c.id} onClick={()=>go('Company Intelligence',c.id)}><span className="company-mark">{c.name.charAt(0)}</span><div><b>{c.name}</b><small>{c.industry} · updated {timeAgo(c.updated_at)}</small></div><ChevronRight size={16} className="row-arrow"/></button>)}</div>}</main>
 }
 
@@ -154,7 +158,9 @@ function Intelligence({companyId,go}:{companyId:string,go:Go}){
   const [runs,setRuns]=useState<ResearchRun[]>([])
   const [error,setError]=useState('')
   const [tab,setTab]=useState('Overview')
-  const load=useCallback(async()=>{setError('');try{const [c,e,r]=await Promise.all([api.getCompany(companyId),api.listEvidence(companyId),api.listRuns(companyId,20)]);setCompany(c);setEvidence(e.items);setRuns(r.items)}catch(e){setError(errorText(e))}},[companyId])
+  const [cat,setCat]=useState('')
+  const [rivals,setRivals]=useState<Competitor[]>([])
+  const load=useCallback(async()=>{setError('');try{const [c,e,r]=await Promise.all([api.getCompany(companyId),api.listEvidence(companyId),api.listRuns(companyId,20)]);setCompany(c);setEvidence(e.items);setRuns(r.items);api.listCompetitors(companyId).then(p=>setRivals(p.items)).catch(()=>{})}catch(e){setError(errorText(e))}},[companyId])
   useEffect(()=>{load()},[load])
   const sources=useMemo(()=>{const m=new Map<string,{url:string,title:string,count:number}>();evidence.forEach(e=>{if(!e.source_url)return;const s=m.get(e.source_url)??{url:e.source_url,title:e.source_title??e.source_url,count:0};s.count++;m.set(e.source_url,s)});return [...m.values()].sort((a,b)=>b.count-a.count)},[evidence])
   const byCategory=useMemo(()=>{const m=new Map<string,number>();evidence.forEach(e=>m.set(e.category,(m.get(e.category)??0)+1));return [...m.entries()].sort((a,b)=>b[1]-a[1])},[evidence])
@@ -168,7 +174,7 @@ function Intelligence({companyId,go}:{companyId:string,go:Go}){
     {tab==='Overview'&&<section className="overview"><div><h2>Company Overview</h2><p>{company.description??company.value_proposition??`${company.name} operates in ${company.industry}. ${evidence.length?`${evidence.length} evidence items have been collected so far.`:'Run research to collect evidence.'}`}</p>
       <div className="detail-grid">{[['Industry',company.industry],['Country',company.country??'—'],['Research runs',String(runs.length)],['Last run',last?`${last.status.replace('_',' ')} · ${timeAgo(last.created_at)}`:'—']].map(([l,v])=><div key={l}><small>{l}</small><b>{v}</b></div>)}</div>
       {byCategory.length>0&&<><h2 className="sub">Evidence by area</h2><div className="cat-bars">{byCategory.map(([c,n])=><div key={c}><span>{categoryLabel(c)}</span><i style={{width:`${n/byCategory[0][1]*100}%`}}/><b>{n}</b></div>)}</div></>}</div><div className="orbital-apple"><span>{company.name.charAt(0)}</span></div></section>}
-    {tab==='Evidence'&&<section className="list-panel">{evidence.length===0?<p className="empty-line">No evidence yet.</p>:evidence.map(e=><article key={e.id} className="evidence"><div className="evidence-meta"><span className="tag">{categoryLabel(e.category)}</span><span className="tag muted">{e.claim_type}</span><span className="tag muted">{e.verification_status}</span><span className="conf">confidence {Math.round(Number(e.confidence)*100)}%</span></div><p>{e.claim}</p>{e.source_url&&<a href={e.source_url} target="_blank" rel="noreferrer">{e.source_title??e.source_url} <ExternalLink size={11}/></a>}</article>)}</section>}
+    {tab==='Evidence'&&<section className="list-panel">{byCategory.length>1&&<div className="chips filter-chips"><button className={cat===''?'on':''} onClick={()=>setCat('')}>All ({evidence.length})</button>{byCategory.map(([c,n])=><button key={c} className={cat===c?'on':''} onClick={()=>setCat(c)}>{categoryLabel(c)} ({n})</button>)}</div>}{evidence.length===0?<p className="empty-line">No evidence yet.</p>:evidence.filter(e=>!cat||e.category===cat).map(e=><article key={e.id} className="evidence"><div className="evidence-meta"><span className="tag subject">{e.competitor_id?(rivals.find(r=>r.id===e.competitor_id)?.name??'Competitor'):company.name}</span><span className="tag">{categoryLabel(e.category)}</span><span className="tag muted">{e.claim_type}</span><span className="tag muted">{e.verification_status}</span><span className="conf">confidence {Math.round(Number(e.confidence)*100)}%</span></div><p>{e.claim}</p>{e.source_url&&<a href={e.source_url} target="_blank" rel="noreferrer">{e.source_title??e.source_url} <ExternalLink size={11}/></a>}</article>)}</section>}
     {tab==='Sources'&&<section className="list-panel">{sources.length===0?<p className="empty-line">No sources yet.</p>:sources.map(s=><a key={s.url} className="source-row" href={s.url} target="_blank" rel="noreferrer"><div><b>{s.title}</b><small>{s.url}</small></div><span className="tag muted">{s.count} claim{s.count>1?'s':''}</span><ExternalLink size={13}/></a>)}</section>}
     {tab==='Memory'&&<MemoryTab company={company}/>}
     <p className="disclaimer">Research evidence is a source's claim, not verified fact. Check the linked sources.</p></main>
@@ -191,6 +197,32 @@ function MemoryTab({company}:{company:Company}){
     {results&&results.length>shown&&<button className="secondary-btn more" onClick={()=>setShown(shown+10)}>Show more</button>}</section>
 }
 
+function Competitors({go}:{go:Go}){
+  const {companies,loading,error:loadError,reload}=useWorkspace()
+  const [companyId,setCompanyId]=useState('')
+  const [rivals,setRivals]=useState<Competitor[]>([])
+  const [name,setName]=useState('');const [website,setWebsite]=useState('');const [rel,setRel]=useState('direct')
+  const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [started,setStarted]=useState('')
+  useEffect(()=>{if(!companyId&&companies[0])setCompanyId(companies[0].id)},[companies,companyId])
+  const loadRivals=useCallback(async()=>{if(!companyId)return;setError('');try{setRivals((await api.listCompetitors(companyId)).items)}catch(e){setError(errorText(e))}},[companyId])
+  useEffect(()=>{setRivals([]);setStarted('');loadRivals()},[loadRivals])
+  async function add(e:FormEvent){e.preventDefault();if(!name.trim())return;setBusy(true);setError('')
+    try{const w=website.trim();await api.addCompetitor(companyId,{name:name.trim(),relationship_type:rel,...(w?{website:/^https?:\/\//i.test(w)?w:`https://${w}`}:{})});setName('');setWebsite('');await loadRivals()}catch(err){setError(errorText(err))}finally{setBusy(false)}}
+  async function remove(c:Competitor){if(!window.confirm(`Remove ${c.name} from your competitors?`))return;setError('');try{await api.deleteCompetitor(c.id);await loadRivals()}catch(err){setError(errorText(err))}}
+  async function research(){setBusy(true);setError('');try{const run=await api.startResearch(companyId);setStarted(run.id)}catch(err){setError(errorText(err))}finally{setBusy(false)}}
+  const company=companies.find(c=>c.id===companyId)
+  return <main className="page intel-page"><div className="section-title"><h1>Competitor Analysis</h1><p>Track who you compete with. Research runs cover your company and every competitor listed here.</p></div>
+    {loadError&&<ErrorNote error={loadError} onRetry={reload}/>}
+    {loading?<p className="empty-line">Loading…</p>:companies.length===0?<div className="placeholder"><span className="empty-icon"><UsersRound size={28}/></span><h1>Add your company first</h1><p>Research a company, then list its competitors here.</p><PrimaryButton onClick={()=>go('AI Research')}>Start Research</PrimaryButton></div>:<>
+    <div className="panel comp-head"><label>Company<select value={companyId} onChange={e=>setCompanyId(e.target.value)}>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <button className="primary-btn" disabled={busy||rivals.length===0} onClick={research}><Sparkles size={15}/>Research {company?.name??''} + {rivals.length} competitor{rivals.length===1?'':'s'}</button></div>
+    {started&&<div className="notice info">Research started. <button className="link" onClick={()=>go('Company Intelligence',companyId)}>Open {company?.name} intelligence</button> to see results as they arrive.</div>}
+    {error&&<ErrorNote error={error}/>}
+    <form className="panel comp-form" onSubmit={add}><h2>Add a competitor</h2><div className="comp-fields"><input aria-label="Competitor name" required value={name} onChange={e=>setName(e.target.value)} placeholder="Name, e.g. Adyen"/><input aria-label="Competitor website" value={website} onChange={e=>setWebsite(e.target.value)} placeholder="Website (optional), e.g. adyen.com"/><select aria-label="Relationship" value={rel} onChange={e=>setRel(e.target.value)}>{RELATIONSHIPS.map(r=><option key={r.value} value={r.value}>{r.label}</option>)}</select><button className="primary-btn" disabled={busy} type="submit"><Plus size={15}/>Add</button></div></form>
+    <div className="panel">{rivals.length===0?<p className="empty-line">No competitors yet for {company?.name}. Add one above.</p>:rivals.map(c=><div className="company-row" key={c.id}><span className="company-mark">{c.name.charAt(0)}</span><div><b>{c.name}</b><small>{RELATIONSHIPS.find(r=>r.value===c.relationship_type)?.label??c.relationship_type}{c.website?` · ${c.website}`:''}</small></div><button className="icon-btn" aria-label={`Remove ${c.name}`} onClick={()=>remove(c)}><Trash2 size={15}/></button></div>)}</div></>}
+  </main>
+}
+
 function History({go}:{go:Go}){
   const {runs,loading,error,reload}=useWorkspace()
   return <main className="page intel-page"><div className="section-title"><h1>Research History</h1><p>Every research run across your companies.</p></div>
@@ -206,7 +238,8 @@ function SettingsPage(){
 
 function Placeholder({page}:{page:Page}){const text:Record<string,string>={'Competitor Analysis':'Compare positioning, company signals and market strength.','Market Research':'Map trends, market dynamics and emerging opportunities.','Saved Reports':'Manage exported intelligence and strategic briefs.'};return <main className="page placeholder"><span className="empty-icon"><BriefcaseBusiness size={28}/></span><h1>{page}</h1><p>{text[page] ?? ''}</p><p className="hint">Coming soon.</p></main>}
 
-function Landing({go,onLogin}:{go:Go,onLogin:()=>void}){return <div className="landing"><header className="landing-nav"><Logo/><nav><a>Product</a><a>Solutions</a><a>Pricing</a><a>Resources</a></nav><div><button className="login" onClick={onLogin}>Log in</button><button className="primary-btn" onClick={()=>go('Dashboard')}>Get Started</button></div></header><section className="hero"><div className="hero-copy"><span className="eyebrow">AI-Powered Business Intelligence</span><h1>Turn Company Data<br/>into Business Decisions</h1><p>Research, analyze and understand any company with real-time web data, advanced AI and long-term intelligence.</p><div className="hero-actions"><PrimaryButton onClick={()=>go('AI Research')}>Start Research</PrimaryButton><button className="secondary-btn"><span className="play">▶</span>Watch Demo</button></div><div className="feature-line"><div><Zap size={21}/><b>Real-time Research</b><small>with Tavily</small></div><div><Layers3 size={21}/><b>Deep Web Extraction</b><small>with Firecrawl</small></div><div><span className="infinity">∞</span><b>Long-term Memory</b><small>with Hindsight</small></div></div></div><HeroCore/></section><section className="capabilities"><div><span>01</span><h2>Research with exceptional context.</h2></div><p>BusinessEdge AI brings company signals, market perspective and research history together in one focused workspace.</p><div className="cap-grid"><article><Search/><h3>Research any company</h3><p>Start with a name, website, market or strategic question.</p></article><article><Bot/><h3>Understand the signal</h3><p>Move from raw findings to a decision-ready picture.</p></article><article><LineChart/><h3>Track the market</h3><p>See competitors, positioning and emerging opportunities.</p></article></div></section><section className="landing-cta"><div><span className="eyebrow">Designed for decisive teams</span><h2>Build your intelligence advantage.</h2><p>Make every strategic conversation better informed.</p><PrimaryButton onClick={()=>go('Dashboard')}>Open workspace</PrimaryButton></div></section><footer><Logo/><span>© 2026 BusinessEdge AI</span><div><a>Privacy</a><a>Terms</a><a>Contact</a></div></footer></div>}
+function scrollToId(id:string){document.getElementById(id)?.scrollIntoView({behavior:'smooth'})}
+function Landing({go,onLogin,signedIn}:{go:Go,onLogin:()=>void,signedIn:boolean}){return <div className="landing"><header className="landing-nav"><Logo/><nav><a href="#capabilities" onClick={e=>{e.preventDefault();scrollToId('capabilities')}}>Product</a><a href="#how" onClick={e=>{e.preventDefault();scrollToId('how')}}>How it works</a><a href="#memory" onClick={e=>{e.preventDefault();scrollToId('memory')}}>Memory</a><a href="https://github.com/Krishhh25266/Hackthon-" target="_blank" rel="noreferrer">GitHub</a></nav><div>{!signedIn&&<button className="login" onClick={onLogin}>Log in</button>}<button className="primary-btn" onClick={()=>go('Dashboard')}>{signedIn?'Open workspace':'Get Started'}</button></div></header><section className="hero"><div className="hero-copy"><span className="eyebrow">AI-Powered Business Intelligence</span><h1>Turn Company Data<br/>into Business Decisions</h1><p>Research, analyze and understand any company with real-time web data, advanced AI and long-term intelligence.</p><div className="hero-actions"><PrimaryButton onClick={()=>go('AI Research')}>Start Research</PrimaryButton><button className="secondary-btn" onClick={()=>scrollToId('how')}><span className="play">▶</span>See how it works</button></div><div className="feature-line"><div><Zap size={21}/><b>Real-time Research</b><small>with Tavily</small></div><div><Layers3 size={21}/><b>Deep Web Extraction</b><small>with Firecrawl</small></div><div><span className="infinity">∞</span><b>Long-term Memory</b><small>with Hindsight</small></div></div></div><Suspense fallback={<div className="hero-core"/>}><HeroCore/></Suspense></section><section className="capabilities" id="capabilities"><div><span>01</span><h2>Research with exceptional context.</h2></div><p>BusinessEdge AI brings company signals, market perspective and research history together in one focused workspace.</p><div className="cap-grid"><article><Search/><h3>Research any company</h3><p>Start with a name or website. Add competitors and choose focus areas like pricing or products.</p></article><article><FileText/><h3>Evidence with sources</h3><p>Every finding is saved as a claim with its source link, category and confidence. Nothing without a source.</p></article><article><UsersRound/><h3>Track competitors</h3><p>Research your company and its competitors together, and compare what each one is doing.</p></article></div></section><section className="how" id="how"><div><span>02</span><h2>How a research run works.</h2></div><ol className="steps"><li><b>Recall</b><p>The run starts by asking Hindsight what earlier research and your team already know about these companies.</p></li><li><b>Research</b><p>Tavily searches the web and Firecrawl extracts company websites, in parallel.</p></li><li><b>Save evidence</b><p>Each finding becomes evidence with its source, category and confidence, in your private workspace.</p></li><li><b>Remember</b><p>The evidence is retained into your company’s own Hindsight memory bank, so the next run starts smarter.</p></li></ol></section><section className="memory-explainer" id="memory"><div><span>03</span><h2>Memory that knows what’s a fact.</h2></div><p>Every memory carries a label, so a blog’s claim is never mistaken for something your team confirmed.</p><div className="prov-grid"><div><span className="tag">You provided</span><p>Your company profile, notes and decisions.</p></div><div><span className="tag warn">Unverified research</span><p>What a public web source claimed, with its link.</p></div><div><span className="tag muted">System record</span><p>What the system did, like which research ran.</p></div><div><span className="tag purple">Hindsight synthesis</span><p>Patterns Hindsight consolidated across memories.</p></div></div></section><section className="landing-cta"><div><span className="eyebrow">Designed for decisive teams</span><h2>Build your intelligence advantage.</h2><p>Make every strategic conversation better informed.</p><PrimaryButton onClick={()=>go('Dashboard')}>Open workspace</PrimaryButton></div></section><footer><Logo/><span>© 2026 BusinessEdge AI</span><div><a href="https://github.com/Krishhh25266/Hackthon-" target="_blank" rel="noreferrer">GitHub</a><a href="https://github.com/vectorize-io/hindsight" target="_blank" rel="noreferrer">Hindsight</a></div></footer></div>}
 
 function Shell(){
   const {session,loading}=useAuth()
@@ -214,6 +247,8 @@ function Shell(){
   const [companyId,setCompanyId]=useState('')
   const [mobileOpen,setMobileOpen]=useState(false)
   const [authFor,setAuthFor]=useState<Page|null>(null)
+  const [search,setSearch]=useState('')
+  useEffect(()=>{document.title=page==='landing'?'BusinessEdge AI':`${page} · BusinessEdge AI`},[page])
   const go:Go=(p,id)=>{
     if(p!=='landing'&&!session){setAuthFor(p);return}
     if(id!==undefined)setCompanyId(id)
@@ -222,9 +257,9 @@ function Shell(){
   // Signed out (or session expired) while inside the workspace: back to the landing page.
   useEffect(()=>{if(!loading&&!session&&page!=='landing')setPage('landing')},[session,loading,page])
   const modal=authFor&&<AuthModal onClose={()=>setAuthFor(null)} onSignedIn={()=>{setPage(authFor);setAuthFor(null)}}/>
-  if(page==='landing') return <><Landing go={go} onLogin={()=>setAuthFor('Dashboard')}/>{modal}</>
-  return <div className="app-shell"><Sidebar page={page} go={go} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen}/><div className="workspace"><Topbar toggleMenu={()=>setMobileOpen(true)} go={go}/>
-    {page==='Dashboard'?<Dashboard go={go}/>:page==='AI Research'?<Research go={go}/>:page==='Company Intelligence'?(companyId?<Intelligence key={companyId} companyId={companyId} go={go}/>:<CompanyPicker go={go}/>):page==='Research History'?<History go={go}/>:page==='Settings'?<SettingsPage/>:<Placeholder page={page}/>}
+  if(page==='landing') return <><Landing go={go} signedIn={!!session} onLogin={()=>setAuthFor('Dashboard')}/>{modal}</>
+  return <div className="app-shell"><Sidebar page={page} go={go} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen}/><div className="workspace"><Topbar toggleMenu={()=>setMobileOpen(true)} go={go} search={search} onSearch={setSearch}/>
+    {page==='Dashboard'?<Dashboard go={go}/>:page==='AI Research'?<Research go={go}/>:page==='Company Intelligence'?(companyId?<Intelligence key={companyId} companyId={companyId} go={go}/>:<CompanyPicker go={go} filter={search} clearFilter={()=>setSearch('')}/>):page==='Research History'?<History go={go}/>:page==='Competitor Analysis'?<Competitors go={go}/>:page==='Settings'?<SettingsPage/>:<Placeholder page={page}/>}
   </div>{!authConfigured&&<div className="config-banner">Sign-in isn't configured: set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in frontend/.env.</div>}</div>
 }
 
