@@ -274,10 +274,17 @@ async def test_research_run_is_retained(make_client, users, fake_hindsight, supe
     assert done["status"] == "completed"
     assert done["stats"]["memory"] == {
         "status": "retained",
+        "storage": "stored",  # confirmed via operation status
         "evidence_items": 4,
         "items": 5,
         "processed_async": True,
     }
+    assert done["stats"]["memory_prior"] == {"status": "empty", "items": []}  # first run
+    assert all(
+        f"user:{users['owner']}" in m["tags"]
+        for m in fake_hindsight.memories[bank]
+        if "kind:research_evidence" in m["tags"]
+    )
     stored = fake_hindsight.memories[bank]
     evidence = [m for m in stored if "kind:research_evidence" in m["tags"]]
     assert len(evidence) == 4
@@ -285,7 +292,9 @@ async def test_research_run_is_retained(make_client, users, fake_hindsight, supe
         assert m["content"].startswith("Unverified web research excerpt about ")
         assert m["metadata"]["verification"] == "unverified"
         assert m["metadata"]["research_run_id"] == run["id"]
-        assert m["document_id"] == f"research-run-{run['id']}"
+        assert (
+            m["document_id"] == f"research-run-{run['id']}-evidence-{m['metadata']['evidence_id']}"
+        )
     assert any("kind:research_run_summary" in m["tags"] for m in stored)
     assert any("kind:company_profile" in m["tags"] for m in stored)  # refreshed per run
 
@@ -363,6 +372,54 @@ def test_research_without_memory_configured(make_client, users) -> None:  # noqa
     assert r.status_code == 503 and r.json()["error"]["details"] == {"integration": "hindsight"}
     st = client.get(f"{V1}/companies/{a['id']}/memory", headers=as_headers(users["owner"])).json()
     assert st["configured"] is False and st["provisioned"] is False
+
+
+async def test_second_research_run_reads_the_first(make_client, users, fake_hindsight) -> None:  # noqa: ANN001
+    client = make_client(research=ResearchProviders(FakeSearch(), FakeExtract()))
+    a = onboard(client, users["owner"])
+    body = {"categories": ["pricing"], "include_website_extraction": False}
+    h = as_headers(users["owner"])
+    first = client.post(f"{V1}/companies/{a['id']}/research", headers=h, json=body).json()
+    second = client.post(f"{V1}/companies/{a['id']}/research", headers=h, json=body).json()
+    done = client.get(f"{V1}/research/{second['id']}", headers=h).json()
+    prior = done["stats"]["memory_prior"]
+    assert prior["status"] == "used" and prior["items"]
+    assert {i["provenance"] for i in prior["items"]} <= {"unverified_research", "system_record"}
+    assert any(
+        first["id"] in str(m.get("metadata"))
+        for m in fake_hindsight.memories[bank_id_for(PREFIX, uuid.UUID(a["id"]))]
+        if "kind:research_run_summary" in m["tags"]
+    )
+    # Prior memory is context only: the second run's evidence comes from its own sources.
+    ev = client.get(
+        f"{V1}/companies/{a['id']}/evidence?research_run_id={second['id']}", headers=h
+    ).json()["items"]
+    assert ev and all(e["research_run_id"] == second["id"] for e in ev)
+
+
+async def test_memory_status_pending_and_rival_isolation(  # noqa: ANN001
+    make_client, users, fake_hindsight
+) -> None:
+    client = make_client(
+        research=ResearchProviders(FakeSearch(), FakeExtract()), memory_confirm_seconds=1
+    )
+    a = onboard(client, users["owner"])
+    fake_hindsight.operation_status = "pending"  # memory service still processing
+    body = {"categories": ["pricing"], "include_website_extraction": False}
+    run = client.post(
+        f"{V1}/companies/{a['id']}/research", headers=as_headers(users["owner"]), json=body
+    ).json()
+    done = client.get(f"{V1}/research/{run['id']}", headers=as_headers(users["owner"])).json()
+    assert done["status"] == "completed" and done["stats"]["memory"]["storage"] == "pending"
+    # A user of another company cannot read this company's memory or research.
+    rival = onboard(client, users["rival"], name="Contoso")
+    for path in ("memory", "research"):
+        r = client.get(f"{V1}/companies/{a['id']}/{path}", headers=as_headers(users["rival"]))
+        assert r.status_code == 404
+    r = mem(client, a, users["rival"], "recall", query="Amazon pricing")
+    assert r.status_code == 404
+    own = mem(client, rival, users["rival"], "recall", query="Amazon pricing").json()["results"]
+    assert not any(a["id"] in str(h) for h in own)
 
 
 # --- Reflect, roles, audit, deletion ------------------------------------------------------

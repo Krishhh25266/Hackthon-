@@ -620,7 +620,6 @@ class AnalysisAgent:
                 category=KIND_ANALYSIS_SUMMARY,
                 entity_type="gap_analysis",
                 entity_id=analysis_id,
-                document_id=f"analysis-{analysis_id}",
             )
         except MemoryProviderError as exc:
             return {"status": "failed", "message": exc.message}

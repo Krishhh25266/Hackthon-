@@ -50,7 +50,7 @@ def test_invalid_log_level_rejected() -> None:
 
 
 def test_production_requires_memory() -> None:
-    with pytest.raises(ValidationError, match="HINDSIGHT_BASE_URL"):
+    with pytest.raises(ValidationError, match="HINDSIGHT_API_URL"):
         make_settings(app_env="production", cors_allowed_origins="https://app.example.com")
 
 

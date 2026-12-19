@@ -47,12 +47,16 @@ from app.integrations.research.types import (
     SearchHit,
     SearchProvider,
 )
+from app.memory.banks import kind_of
 from app.memory.gateway import CompanyMemory, record_event
 from app.memory.records import (
     KIND_COMPANY_PROFILE,
     KIND_RESEARCH_EVIDENCE,
+    KIND_RESEARCH_RUN,
+    KIND_USER_NOTE,
     EvidenceRecord,
     company_profile_items,
+    provenance_for,
     research_items,
 )
 from app.research.plan import ResearchCategory, ResearchSubject, SearchTask, plan_search_tasks
@@ -65,6 +69,8 @@ WEBSITE_CATEGORY = "website"
 MAX_CONTENT_CHARS = 200_000
 MAX_CLAIM_CHARS = 2_000
 MAX_RECORDED_ERRORS = 50
+PRIOR_MAX_ITEMS = 15
+PRIOR_OUTDATED_AFTER_DAYS = 90
 
 
 # --- Providers ---------------------------------------------------------------------------
@@ -123,6 +129,9 @@ class RunStats:
     mock_data: bool = False
     # Outcome of saving this run to the company's memory (Phase 5).
     memory: dict[str, Any] | None = None
+    # What the company's memory already held when the run started (earlier research,
+    # team notes): context, labelled with provenance; never stored as new evidence.
+    memory_prior: dict[str, Any] | None = None
 
     def record_error(self, kind: str, subject: str, detail: str, provider: str | None) -> None:
         if len(self.errors) < MAX_RECORDED_ERRORS:
@@ -229,6 +238,7 @@ class ResearchAgent:
             run.status = RunStatus.RUNNING
             run.started_at = datetime.now(UTC)
             scope = dict(run.research_scope)
+            requested_by = run.requested_by
             company = await s.get(Company, company_id)
             competitor_ids = [uuid.UUID(c) for c in scope.get("competitor_ids", [])]
             competitors = (
@@ -252,6 +262,7 @@ class ResearchAgent:
             [s for s in subjects if s.website] if scope.get("include_website_extraction") else []
         )
         stats = RunStats(mock_data=self._providers.mock)
+        stats.memory_prior = await self._recall_prior(company, competitors, log)
         log.info("research_run_started", searches=len(tasks), extractions=len(targets))
 
         seen: set[tuple[uuid.UUID | None, str]] = set()
@@ -270,7 +281,9 @@ class ResearchAgent:
         message = None
         if status is RunStatus.FAILED:
             message = "All research requests failed. See stats.errors for details."
-        stats.memory = await self._remember(run_id, company, competitors, stats, log)
+        stats.memory = await self._remember(
+            run_id, company, competitors, stats, log, requested_by=requested_by
+        )
         await self._finish(run_id, company_id, status, stats, message)
         log.info(
             "research_run_finished",
@@ -314,9 +327,12 @@ class ResearchAgent:
         competitors: Any,
         stats: RunStats,
         log: Any,
+        *,
+        requested_by: uuid.UUID | None = None,
     ) -> dict[str, Any]:
-        """Save the run's best evidence to the company's memory. Memory problems are
-        reported in the run's stats; they never change the research outcome."""
+        """Save the run's best evidence to the company's memory, then wait (up to
+        MEMORY_CONFIRM_SECONDS) for the memory service to finish storing it. Memory
+        problems are reported in the run's stats; they never change the research outcome."""
         if self._memory is None:
             return {"status": "skipped", "reason": "memory_not_configured"}
         reason = None
@@ -346,11 +362,12 @@ class ResearchAgent:
                 )
                 evidence = await self._top_evidence(run_id, company, competitors)
                 receipt = await memory.retain(
-                    research_items(company.id, run_id, evidence, stats.as_dict()),
+                    research_items(
+                        company.id, run_id, evidence, stats.as_dict(), requested_by=requested_by
+                    ),
                     category=KIND_RESEARCH_EVIDENCE,
                     entity_type="research_run",
                     entity_id=run_id,
-                    document_id=f"research-run-{run_id}",
                 )
         except MemoryProviderError as exc:
             return {"status": "failed", "message": exc.message}
@@ -360,12 +377,63 @@ class ResearchAgent:
         except Exception:
             log.exception("research_memory_failed")
             return {"status": "failed", "message": "Saving to memory failed (internal error)."}
+        # "stored": the memory service finished; "pending": still processing at the
+        # deadline (it normally completes shortly after); "failed" / "unknown" otherwise.
+        try:
+            stored = await memory.confirm(
+                receipt, timeout_seconds=self._settings.memory_confirm_seconds
+            )
+        except Exception:
+            log.exception("research_memory_confirm_failed")
+            stored = "unknown"
         return {
             "status": "retained",
+            "storage": stored,
             "evidence_items": len(evidence),
             "items": receipt.items,
             "processed_async": receipt.processed_async,
         }
+
+    async def _recall_prior(self, company: Company, competitors: Any, log: Any) -> dict[str, Any]:
+        """Read what earlier research and the team recorded about these subjects. It is
+        reported with the run as context, labelled with provenance and age; it is never
+        copied into this run's evidence (only fresh sources become evidence)."""
+        if self._memory is None:
+            return {"status": "not_configured", "items": []}
+        names = ", ".join([company.name, *(c.name for c in competitors)])
+        query = f"Earlier research findings and team notes about {names}"
+        try:
+            async with asyncio.timeout(self._settings.hindsight_timeout_seconds):
+                memory = await CompanyMemory.open(
+                    self._db, self._memory, self._settings, company.id
+                )
+                hits = await memory.recall(
+                    query,
+                    kinds=[KIND_RESEARCH_EVIDENCE, KIND_RESEARCH_RUN, KIND_USER_NOTE],
+                    budget="low",
+                    max_tokens=2000,
+                )
+        except MemoryProviderError as exc:
+            return {"status": "failed", "message": exc.message, "items": []}
+        except Exception:
+            log.exception("research_memory_recall_failed")
+            return {"status": "failed", "message": "Reading memory failed.", "items": []}
+        cutoff = datetime.now(UTC) - timedelta(days=PRIOR_OUTDATED_AFTER_DAYS)
+        items = []
+        for h in hits[:PRIOR_MAX_ITEMS]:
+            kind = kind_of(h.tags) or h.metadata.get("kind")
+            when = _parse_time(h.mentioned_at or h.occurred_start)
+            items.append(
+                {
+                    "id": h.id,
+                    "kind": kind,
+                    "provenance": provenance_for(kind, h.type),
+                    "excerpt": h.text[:300],
+                    "mentioned_at": h.mentioned_at,
+                    "may_be_outdated": when is not None and when < cutoff,
+                }
+            )
+        return {"status": "used" if items else "empty", "items": items}
 
     async def _top_evidence(
         self, run_id: uuid.UUID, company: Company, competitors: Any
@@ -689,3 +757,13 @@ class ResearchAgent:
                 )
         except Exception:
             logger.exception("research_run_finish_failed", research_run_id=str(run_id))
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

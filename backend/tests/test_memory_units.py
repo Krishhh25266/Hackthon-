@@ -210,7 +210,8 @@ async def test_sdk_round_trip(provider, fake_hindsight) -> None:  # noqa: ANN001
     ("status", "fragment", "retryable", "missing"),
     [
         (401, "credentials", False, False),
-        (403, "credentials", False, False),
+        (402, "credits", False, False),
+        (403, "does not have access", False, False),
         (404, "not found", False, True),
         (429, "busy", True, False),
         (503, "busy", True, False),
@@ -248,3 +249,54 @@ async def test_provision_errors_and_unreachable_server(fake_hindsight) -> None: 
     with pytest.raises(MemoryProviderError, match="unavailable"):
         await down.ensure_bank("b", reflect_mission="R", retain_mission="M", background="B")
     await down.close()
+
+
+async def test_operation_status_health_and_access(provider, fake_hindsight) -> None:  # noqa: ANN001
+    assert await provider.health() is True
+    await provider.check_access()  # no exception: key accepted
+    assert fake_hindsight.calls("list_banks")[-1]["auth"] == "Bearer hk-test"
+    fake_hindsight.fail["list_banks"] = 401
+    with pytest.raises(MemoryProviderError, match="credentials"):
+        await provider.check_access()
+    await provider.ensure_bank(
+        "be-test-ops", reflect_mission="m", retain_mission="m", background="b"
+    )
+    fake_hindsight.operation_status = "pending"
+    assert await provider.operation_status("be-test-ops", "op-1") == "pending"
+    await provider.close()
+
+
+@pytest.mark.parametrize(
+    ("fake_status", "wait", "expected"),
+    [
+        ("completed", 5, "stored"),
+        ("failed", 5, "failed"),
+        ("pending", 1.2, "pending"),
+        ("completed", 0, "pending"),
+    ],
+)
+async def test_confirm_waits_for_async_retain(  # noqa: ANN001
+    provider, fake_hindsight, fake_status, wait, expected
+) -> None:
+    from app.integrations.memory.types import RetainReceipt
+    from app.memory.gateway import CompanyMemory
+
+    memory = CompanyMemory.__new__(CompanyMemory)  # only provider + bank are used here
+    memory._provider, memory.bank_id = provider, "be-test-confirm"
+    fake_hindsight.operation_status = fake_status
+    receipt = RetainReceipt(items=1, processed_async=True, operation_ids=["op-a", "op-b"])
+    assert await memory.confirm(receipt, timeout_seconds=wait) == expected
+    sync = RetainReceipt(items=1, processed_async=False, operation_ids=[])
+    assert await memory.confirm(sync, timeout_seconds=wait) == "stored"
+    await provider.close()
+
+
+def test_user_attribution_tags() -> None:
+    from app.memory.records import note_item, research_items
+
+    cid, uid, run = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    assert f"user:{uid}" in note_item(cid, uid, "A note", None).tags
+    items = research_items(cid, run, [], {}, requested_by=uid)
+    assert all(f"user:{uid}" in i.tags for i in items)
+    assert items[-1].metadata["requested_by"] == str(uid)
+    assert all("user:" not in t for i in research_items(cid, run, [], {}) for t in i.tags)

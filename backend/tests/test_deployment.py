@@ -22,7 +22,7 @@ from tests.test_health import PRODUCTION
     [
         ({"supabase_url": None}, "SUPABASE_URL"),
         ({"database_url": None}, "DATABASE_URL"),
-        ({"hindsight_base_url": None}, "HINDSIGHT_BASE_URL"),
+        ({"hindsight_base_url": None}, "HINDSIGHT_API_URL"),
         ({"database_ssl_mode": "prefer"}, "DATABASE_SSL_MODE"),
         ({"database_ssl_mode": "disable"}, "DATABASE_SSL_MODE"),
         ({"cors_allowed_origins": "*"}, "CORS"),
@@ -122,22 +122,46 @@ def test_readiness_unavailable_when_database_unreachable() -> None:
 
 
 @pytest.mark.db
-def test_readiness_with_live_database(migrated_db) -> None:  # noqa: ANN001
+def test_readiness_with_live_database(migrated_db, fake_hindsight) -> None:  # noqa: ANN001
     with build_api_client(migrated_db["app_url"]) as c:
         r = c.get("/health/ready")
     body = r.json()
     assert r.status_code == 200
     assert body["checks"] == {"database": "ok", "database_roles": "ok", "database_schema": "ok"}
-    assert body["status"] == "degraded"  # AI / research keys absent in tests
-    with build_api_client(
-        migrated_db["app_url"],
+    assert body["status"] == "degraded"  # AI / research / memory keys absent in tests
+    everything = dict(
         openai_api_key="k",
         openai_model="m",
         tavily_api_key="t",
         firecrawl_api_key="f",
-        hindsight_base_url="http://127.0.0.1:1",
+        hindsight_api_key="hk-secret-value",
+    )
+    with build_api_client(
+        migrated_db["app_url"], hindsight_base_url=fake_hindsight.url, **everything
     ) as c:
-        assert c.get("/health/ready").json()["status"] == "ready"
+        r = c.get("/health/ready")
+        assert r.json()["status"] == "ready", r.text
+        assert r.json()["checks"]["memory"] == "ok" and r.json()["checks"]["memory_auth"] == "ok"
+        assert "hk-secret-value" not in r.text
+        calls = len(fake_hindsight.calls("list_banks"))
+        c.get("/health/ready")
+        assert len(fake_hindsight.calls("list_banks")) == calls  # cached, not re-probed
+
+
+@pytest.mark.db
+def test_readiness_degrades_when_memory_fails(migrated_db, fake_hindsight) -> None:  # noqa: ANN001
+    # Unreachable memory: API still serves (200), reported as degraded.
+    with build_api_client(migrated_db["app_url"], hindsight_base_url="http://127.0.0.1:1") as c:
+        r = c.get("/health/ready")
+    assert r.status_code == 200 and r.json()["status"] == "degraded"
+    assert r.json()["checks"]["memory"] == "failed" and "memory_auth" not in r.json()["checks"]
+    # Reachable but the key is rejected.
+    fake_hindsight.fail["list_banks"] = 401
+    with build_api_client(migrated_db["app_url"], hindsight_base_url=fake_hindsight.url) as c:
+        r = c.get("/health/ready")
+    assert r.status_code == 200 and r.json()["status"] == "degraded"
+    assert r.json()["checks"]["memory"] == "ok" and r.json()["checks"]["memory_auth"] == "failed"
+    assert "SECRET-DETAIL" not in r.text
 
 
 @pytest.mark.db

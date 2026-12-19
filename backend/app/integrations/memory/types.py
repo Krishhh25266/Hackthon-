@@ -103,4 +103,17 @@ class MemoryProvider(Protocol):
 
     async def delete_bank(self, bank_id: str) -> None: ...
 
+    async def operation_status(self, bank_id: str, operation_id: str) -> str:
+        """Status of an asynchronous retain: "pending", "completed", "failed", …"""
+        ...
+
+    async def health(self) -> bool:
+        """Is the service up? Unauthenticated; costs nothing."""
+        ...
+
+    async def check_access(self) -> None:
+        """Are the backend's credentials accepted? Raises MemoryProviderError if not.
+        Uses a free, read-only call."""
+        ...
+
     async def close(self) -> None: ...

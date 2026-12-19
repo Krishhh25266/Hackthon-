@@ -146,12 +146,31 @@ returns.
 
 ## 5. Hindsight
 
-Run `hindsight-api` (self-hosted, with its own LLM key) or use a hosted instance, on a
-private network reachable only by the backend.
-- Set `HINDSIGHT_BASE_URL`, plus `HINDSIGHT_API_KEY` if the server requires one.
-- Each company gets its own bank (`{prefix}-company-{uuid}`), created at onboarding and
-  deleted with the company.
-- Every memory operation is audited in `memory_events`, without memory content.
+Use **Hindsight Cloud** (`HINDSIGHT_API_URL=https://api.hindsight.ai`) or a self-hosted
+`hindsight-api` on a private network reachable only by the backend.
+- **Key:** `HINDSIGHT_API_KEY` must be a Hindsight Cloud API key (`hsk_…`, created by an org
+  Owner or Admin under Organization › API Keys; shown once). Two kinds won't work:
+  - a **bank-scoped** key: the backend creates a bank per company, and a scoped key gets
+    403 on any bank it doesn't cover;
+  - an **inference-only** key: Cloud answers 403 "scoped to the inference API".
+
+  Use a separate key per environment with an expiry, and keep it in the secret manager.
+- **Banks:** each company gets its own bank (`{prefix}-company-{uuid}`), created at
+  onboarding and deleted with the company. Use a distinct `HINDSIGHT_BANK_PREFIX` per
+  environment.
+- **Costs** are pay-as-you-go credits (docs.hindsight.ai/cloud/billing): retain is billed
+  per input token, recall per output token, reflect per call. Creating, reading and deleting
+  banks, and checking operation status, are free. With no credits left, calls return
+  **402**, reported as "out of credits".
+- **Readiness** adds `memory` (Cloud's public `/health`) and `memory_auth` (a free bank
+  listing that verifies the key), cached for 30 s. A memory failure reports `degraded`
+  (still 200), because the API keeps serving without memory.
+- **Research:** retain is asynchronous. Research runs wait up to `MEMORY_CONFIRM_SECONDS`
+  for Hindsight to finish, then report `stats.memory.storage` as `stored`, `pending`,
+  `failed` or `unknown`.
+- **Audit:** every memory operation is recorded in `memory_events`, without memory content.
+- **Live test:** `tests/test_live_hindsight.py` runs against the real API, with
+  `HINDSIGHT_LIVE_TESTS=1`.
 
 ## 6. Observability
 

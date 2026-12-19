@@ -558,6 +558,43 @@ A mutation check (an action update downgraded to viewer) fails it.
   `pip-audit`, and an image build that must refuse to start unconfigured.
 - **Guide:** see `docs/DEPLOYMENT.md`.
 
+## Hindsight Cloud connection
+
+Checked against the Hindsight Cloud docs (docs.hindsight.ai/cloud) and against the live API
+at `https://api.hindsight.ai` (API 1.3.0, with the official `hindsight-client` 1.3.2):
+- **Same API:** it serves the same REST routes as self-hosted, with `Authorization: Bearer
+  hsk_…`.
+- **Async retain:** returns operation IDs that go from `pending` to `completed`, in about
+  4 s in a probe.
+- **Recall** returns the extracted facts with our `company:` and `kind:` tags intact.
+- **Free calls:** `/health` is public; listing banks is free and needs a valid key.
+
+**Changes:**
+- **Configuration:** `HINDSIGHT_API_URL` is the primary name (`HINDSIGHT_BASE_URL` is still
+  accepted).
+- **Clearer errors:**
+  - 401: bad key;
+  - 402: out of credits;
+  - 403: key limited to other banks, or not a Cloud API key.
+- **Readiness:** `memory` and `memory_auth` checks, which degrade but never fail the
+  instance.
+- **Research memory:**
+  - *Before searching*, a run recalls earlier research and team notes, reported as
+    `stats.memory_prior` with provenance and a `may_be_outdated` flag after 90 days. This is
+    context only and never becomes new evidence.
+  - *After saving*, the run waits for Hindsight to confirm storage
+    (`stats.memory.storage`).
+- **Attribution:** memories a user causes (notes, research they requested) carry a
+  `user:{id}` tag and metadata.
+
+**Isolation model.** Access is decided by company membership, never by tags. Each company
+has its own bank, and only that company's members can reach it, through endpoints that
+return 404 to everyone else. Within a company, members share its memory: research is team
+knowledge, and the `user:` tag records who added what.
+
+`tests/test_live_hindsight.py` exercises this against the real Cloud API: persistence
+across two app instances, and a second user who cannot reach the first company's memory.
+
 ## Pre-merge review fixes
 
 The pre-merge review (`20261217130000_lock_provenance_and_profiles.sql`) found two gaps

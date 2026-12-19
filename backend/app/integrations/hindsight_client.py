@@ -7,6 +7,12 @@ Checked against hindsight-client 1.3.2 (installed source):
   * ``arecall`` → POST /v1/default/banks/{id}/memories/recall
   * ``areflect`` → POST /v1/default/banks/{id}/reflect
   * ``banks.delete_bank`` → DELETE /v1/default/banks/{id}
+  * ``operations.get_operation_status`` → GET /v1/default/banks/{id}/operations/{op}
+  * ``monitoring.health_endpoint_health_get`` → GET /health (public)
+  * ``banks.list_banks`` → GET /v1/default/banks (free; used to verify the API key)
+Verified against Hindsight Cloud (https://api.hindsight.ai, API 1.3.0): async retain moves
+from "pending" to "completed"; 401 = missing/invalid key; 402 = credits exhausted;
+403 = key scoped to other banks (per https://docs.hindsight.ai/cloud).
 Generated calls raise ``hindsight_client_api.exceptions.ApiException`` (with ``status``);
 ``acreate_bank`` uses aiohttp directly and raises ``aiohttp.ClientResponseError``.
 """
@@ -35,9 +41,22 @@ USER_AGENT = "businessedge-backend"
 
 
 def _map_status(status: int | None, action: str) -> MemoryProviderError:
-    if status in (401, 403):
+    if status == 401:
         return MemoryProviderError(
             "The memory service rejected the backend's credentials.", status=status
+        )
+    if status == 402:
+        # Hindsight Cloud: the organization's credit balance is exhausted.
+        return MemoryProviderError(
+            "The memory service account has run out of credits.", status=status
+        )
+    if status == 403:
+        # A bank-scoped key used for another bank, or a key for a different Hindsight API
+        # (e.g. an inference-only key), which Hindsight Cloud also answers with 403.
+        return MemoryProviderError(
+            "The memory service API key does not have access here: it may be limited to "
+            "other memory banks, or not be a Hindsight Cloud API key.",
+            status=status,
         )
     if status == 404:
         return MemoryProviderError(
@@ -197,6 +216,27 @@ class HindsightMemoryProvider:
             raise _translate(exc, "delete") from None
         except (TimeoutError, aiohttp.ClientError) as exc:
             raise _translate(exc, "delete") from None
+
+    async def operation_status(self, bank_id: str, operation_id: str) -> str:
+        try:
+            resp = await self._client.operations.get_operation_status(bank_id, operation_id)
+        except (TimeoutError, ApiException, aiohttp.ClientError) as exc:
+            raise _translate(exc, "status") from None
+        return str(resp.status)
+
+    async def health(self) -> bool:
+        try:
+            resp = await self._client.monitoring.health_endpoint_health_get(_request_timeout=10)
+        except (TimeoutError, ApiException, aiohttp.ClientError) as exc:
+            raise _translate(exc, "health") from None
+        return isinstance(resp, dict) and resp.get("status") == "healthy"
+
+    async def check_access(self) -> None:
+        try:
+            # Listing banks is free on Hindsight Cloud and needs a valid key.
+            await self._client.banks.list_banks(limit=1, _request_timeout=10)
+        except (TimeoutError, ApiException, aiohttp.ClientError) as exc:
+            raise _translate(exc, "access check") from None
 
     async def close(self) -> None:
         await self._client.aclose()

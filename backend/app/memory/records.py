@@ -8,6 +8,11 @@ Labels keep the difference between kinds of knowledge visible after recall:
   * recommendation_decision / action_update / outcome — what the team decided, did and
     measured (user-provided; outcomes keep their attribution level)
 Nothing here adds facts that are not in the source rows.
+
+Every item in one retain batch has its own document_id: Hindsight processes asynchronous
+batch items in parallel and rejects (HTTP 400) a batch with duplicate document_ids. Items of
+one research run or analysis share a document_id prefix, and their run/analysis ID is kept
+in metadata.
 """
 
 from __future__ import annotations
@@ -146,13 +151,21 @@ class EvidenceRecord:
     subject_name: str
 
 
+def user_tag(user_id: uuid.UUID) -> str:
+    """Who added or requested a memory. Attribution only: access is decided by company
+    membership, never by this tag."""
+    return f"user:{user_id}"
+
+
 def research_items(
     company_id: uuid.UUID,
     run_id: uuid.UUID,
     evidence: Sequence[EvidenceRecord],
     stats: dict[str, Any],
+    requested_by: uuid.UUID | None = None,
 ) -> list[MemoryItem]:
     doc = f"research-run-{run_id}"
+    author = [user_tag(requested_by)] if requested_by else []
     items: list[MemoryItem] = []
     for e in evidence:
         subject = f"competitor:{e.competitor_id}" if e.competitor_id else "subject:own_company"
@@ -160,7 +173,9 @@ def research_items(
         published = (
             datetime.combine(e.publication_date, time(), tzinfo=UTC) if e.publication_date else None
         )
-        base = _base(company_id, KIND_RESEARCH_EVIDENCE, [subject, f"category:{e.category}"])
+        base = _base(
+            company_id, KIND_RESEARCH_EVIDENCE, [subject, f"category:{e.category}", *author]
+        )
         base["metadata"].update(
             {
                 "evidence_id": str(e.id),
@@ -184,7 +199,7 @@ def research_items(
                 context="Excerpt from a public web source. A claim by that source, "
                 "not a verified fact.",
                 timestamp=published or e.collected_at,
-                document_id=doc,
+                document_id=f"{doc}-evidence-{e.id}",
                 **base,
             )
         )
@@ -196,14 +211,16 @@ def research_items(
         f"{stats.get('extractions_failed', 0)} website extractions failed; "
         f"{stats.get('searches_empty', 0)} searches found nothing."
     )
-    base = _base(company_id, KIND_RESEARCH_RUN)
+    base = _base(company_id, KIND_RESEARCH_RUN, author)
     base["metadata"]["research_run_id"] = str(run_id)
+    if requested_by:
+        base["metadata"]["requested_by"] = str(requested_by)
     items.append(
         MemoryItem(
             content=summary,
             context="System record of a research run.",
             timestamp=datetime.now(UTC),
-            document_id=doc,
+            document_id=f"{doc}-summary",
             **base,
         )
     )
@@ -213,7 +230,9 @@ def research_items(
 def note_item(
     company_id: uuid.UUID, user_id: uuid.UUID, text: str, topic: str | None
 ) -> MemoryItem:
-    base = _base(company_id, KIND_USER_NOTE, [f"topic:{topic}"] if topic else [])
+    base = _base(
+        company_id, KIND_USER_NOTE, [user_tag(user_id), *([f"topic:{topic}"] if topic else [])]
+    )
     base["metadata"].update({"author_id": str(user_id), **({"topic": topic} if topic else {})})
     return MemoryItem(
         content=_clip(text, 4_000),
@@ -241,7 +260,7 @@ def analysis_items(
             content=_clip(f"AI gap analysis {analysis_id}: {summary} Gaps: {gap_text or 'none'}."),
             context="AI interpretation of research evidence; not a verified fact.",
             timestamp=now,
-            document_id=doc,
+            document_id=f"{doc}-summary",
             **base,
         )
     ]
@@ -266,7 +285,7 @@ def analysis_items(
                 ),
                 context="AI-generated recommendation; a proposal, not an outcome.",
                 timestamp=now,
-                document_id=doc,
+                document_id=f"{doc}-recommendation-{r['id']}",
                 **base,
             )
         )
