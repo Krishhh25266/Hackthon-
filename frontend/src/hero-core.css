@@ -1,0 +1,1 @@
+.hero-core canvas{position:absolute;inset:0;opacity:.42}.hero-core img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 20px 25px #5b78d844);animation:coreFloat 6s ease-in-out infinite}@keyframes coreFloat{50%{transform:translateY(-12px) rotate(1.2deg)}}

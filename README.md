@@ -21,6 +21,7 @@ backend/            FastAPI service (Python 3.12+)
     execution/      recommendation and action lifecycle rules, outcome arithmetic
     memory/         per-company memory: bank naming, records, isolation gateway
   tests/
+frontend/           React + Vite web app (Supabase sign-in, calls the backend API)
 supabase/migrations SQL migrations incl. RLS policies (Phase 2)
 docs/               architecture and roadmap
 ```
@@ -56,6 +57,20 @@ TEST_DATABASE_ADMIN_URL=postgresql://postgres@localhost:54329/postgres .venv/bin
 
 Apply the schema to Supabase in filename order, as described in
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (Supabase CLI `db push`, or the SQL editor).
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+cp .env.example .env             # VITE_API_URL, VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY
+npm run dev                      # http://localhost:5173
+```
+
+Run the backend alongside it, with `http://localhost:5173` in its `CORS_ALLOWED_ORIGINS`
+(the default in `backend/.env.example`). Users sign in with Supabase email and password;
+the app sends their access token to the backend on every request. Only the Supabase
+publishable (anon) key goes in `frontend/.env`, never the secret key.
 
 ## Docker and deployment
 
