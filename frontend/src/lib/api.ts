@@ -105,6 +105,8 @@ export const api = {
     request<Page<ResearchRun>>('GET', `/companies/${companyId}/research?limit=${limit}`),
   listEvidence: (companyId: string, limit = 100) =>
     request<Page<Evidence>>('GET', `/companies/${companyId}/evidence?limit=${limit}`),
+  reflect: (companyId: string, query: string) =>
+    request<{ answer: string; notice: string; based_on: Memory[] }>('POST', `/companies/${companyId}/memory/reflect`, { query, budget: 'mid' }),
   recall: (companyId: string, query: string) =>
     request<{ results: Memory[]; count: number }>('POST', `/companies/${companyId}/memory/recall`, { query }),
 }
